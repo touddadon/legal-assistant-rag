@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+from .metadata import DocMeta, parse_metadata
+
 SUPPORTED = {".txt", ".md", ".docx"}
 KB_NAMES = ("kb.zip", "knowledge-base.zip", "knowledge_base.zip")
 
@@ -19,6 +21,11 @@ class KBDocument:
     name: str  # путь внутри архива
     title: str  # человекочитаемое имя для промпта и цитат
     text: str
+    meta: DocMeta = None  # type: ignore[assignment]  # заполняется в __post_init__
+
+    def __post_init__(self) -> None:
+        if self.meta is None:
+            self.meta = parse_metadata(self.name, self.text)
 
 
 def display_name(name: str) -> str:
