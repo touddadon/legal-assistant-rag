@@ -61,6 +61,8 @@ class Settings:
     context_mode: str = field(default_factory=lambda: env("RAG_CONTEXT_MODE", default="docs"))
     full_doc_max_chars: int = field(default_factory=lambda: env_int("RAG_FULL_DOC_MAX_CHARS", 15000, 0, 1_000_000))
     context_max_chars: int = field(default_factory=lambda: env_int("RAG_CONTEXT_MAX_CHARS", 40000, 2000, 1_000_000))
+    # контекст второй попытки, если первая генерация не удалась
+    fallback_context_chars: int = field(default_factory=lambda: env_int("RAG_FALLBACK_CONTEXT_CHARS", 5000, 1000, 100_000))
     rerank: bool = field(default_factory=lambda: env_bool("RAG_RERANK", False))
     rerank_top_n: int = field(default_factory=lambda: env_int("RAG_RERANK_TOP_N", 6, 1, 50))
     # Передаётся как reasoning_effort (low/medium/high/...); пусто — параметр не отправляется.

@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import re
 import sys
+import threading
+from collections import Counter
 from pathlib import Path
 
 from .chunking import chunk_documents, chunk_search_text
 from .config import Settings
 from .kb import load_documents
 from .llm import LLMClient, LLMError
-from .prompting import FALLBACK_ANSWER, build_context, build_messages
+from .prompting import FALLBACK_ANSWER, build_context, build_messages, extractive_answer
 from .retrieval import Hit, HybridRetriever
 
 MAX_ANSWER_CHARS = 10_000
@@ -31,6 +33,12 @@ class RAGPipeline:
         self.settings = settings
         self.client = client
         self.retriever: HybridRetriever | None = None
+        self.outcomes: Counter[str] = Counter()  # как получен ответ: full / small / extractive / empty
+        self._lock = threading.Lock()
+
+    def _count(self, outcome: str) -> None:
+        with self._lock:
+            self.outcomes[outcome] += 1
 
     def build(self, kb_path: Path) -> None:
         docs = load_documents(kb_path)
@@ -65,9 +73,31 @@ class RAGPipeline:
         return build_context(hits, self.retriever.docs, s.context_mode, s.full_doc_max_chars, s.context_max_chars)
 
     def answer(self, question: str) -> str:
+        """Цепочка: полный контекст -> короткий контекст с запасом токенов -> цитата без модели."""
         hits = self.retrieve(question)
         if not hits:
+            self._count("empty")
             return FALLBACK_ANSWER
-        messages = build_messages(question, self.context(hits))
         s = self.settings
-        return clean_answer(self.client.chat(messages, s.model, s.temperature, s.max_tokens))
+        assert self.retriever is not None
+        attempts = [
+            ("full", self.context(hits), s.max_tokens),
+            # меньше входных токенов (лимиты/тайм-ауты прокси) и больше выходных (рассуждения модели)
+            ("small", build_context(hits[:4], self.retriever.docs, "chunks", 0, s.fallback_context_chars), max(2 * s.max_tokens, 2048)),
+        ]
+        for name, context, max_tokens in attempts:
+            try:
+                answer = self.client.chat(build_messages(question, context), s.model, s.temperature, max_tokens)
+                self._count(name)
+                return clean_answer(answer)
+            except LLMError as exc:
+                print(f"Генерация ({name}, {len(context)} символов) не удалась: {exc}", file=sys.stderr, flush=True)
+        self._count("extractive")
+        return clean_answer(extractive_answer(hits, self.retriever.docs))
+
+    def answer_without_llm(self, question: str) -> str:
+        """Когда бюджет времени исчерпан: только поиск и цитата, без запросов к модели."""
+        hits = self.retrieve(question)
+        self._count("extractive" if hits else "empty")
+        assert self.retriever is not None
+        return clean_answer(extractive_answer(hits, self.retriever.docs))

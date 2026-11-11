@@ -89,3 +89,22 @@ def build_messages(question: str, context: str, today: date | None = None) -> li
         f"Вопрос:\n{question}"
     )
     return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
+
+
+def extractive_answer(hits: list[Hit], docs: dict[int, KBDocument], max_chars: int = 700) -> str:
+    """Ответ без модели: цитата самого релевантного фрагмента с источником.
+
+    Последний рубеж, когда генерация не удалась: дословная цитата из базы лучше общей заглушки
+    и не может содержать выдуманных фактов.
+    """
+    if not hits:
+        return FALLBACK_ANSWER
+    chunk = hits[0].chunk
+    doc = docs[chunk.doc_id]
+    text = " ".join(chunk.text.split())
+    if len(text) > max_chars:
+        cut = text[:max_chars]
+        end = max(cut.rfind(". "), cut.rfind("; "))
+        text = (cut[: end + 1] if end > max_chars // 2 else cut.rsplit(" ", 1)[0]) + " …"
+    where = f", п. {', '.join(chunk.clauses[:3])}" if chunk.clauses and not chunk.clauses[0].startswith("ст.") else ""
+    return f"По документу «{doc.title.split(' / ')[-1]}»{where}: «{text}»"

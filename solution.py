@@ -74,9 +74,9 @@ def main() -> int:
     print(f"Вопросов: {len(questions)}; индекс готов за {time.monotonic() - started:.0f} c", flush=True)
 
     def work(qid: str, question: str) -> tuple[str, str | None]:
-        if time.monotonic() > deadline:
-            return qid, None
         try:
+            if time.monotonic() > deadline:  # бюджет исчерпан: цитата из базы вместо заглушки
+                return qid, pipeline.answer_without_llm(question)
             return qid, pipeline.answer(question)
         except Exception as exc:  # один вопрос не должен ронять прогон
             print(f"Вопрос {qid}: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
@@ -107,6 +107,7 @@ def main() -> int:
         f"время {time.monotonic() - started:.0f} c, формат: {'OK' if not errors else errors}",
         flush=True,
     )
+    print(f"Как получены ответы: {dict(pipeline.outcomes)}", flush=True)
     if pending:  # зависшие запросы не должны держать процесс после записи файла
         os._exit(0)
     pool.shutdown(wait=False)

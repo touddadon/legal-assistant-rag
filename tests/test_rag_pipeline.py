@@ -86,3 +86,59 @@ def test_pipeline_returns_fallback_when_nothing_found(tmp_path):
     pipeline = RAGPipeline(Settings(), FakeClient())
     pipeline.build(make_kb(tmp_path))
     assert pipeline.answer("пособие беременности") == FALLBACK_ANSWER
+
+
+class FlakyClient(FakeClient):
+    """Падает на первых `failures` запросах генерации."""
+
+    def __init__(self, failures):
+        super().__init__(answer="Плата 450 000 рублей (п. 1.1).")
+        self.failures = failures
+        self.calls = []
+
+    def chat(self, messages, model, temperature, max_tokens):
+        self.calls.append((len(messages[1]["content"]), max_tokens))
+        if len(self.calls) <= self.failures:
+            raise LLMError("HTTP 400: context too long", status=400)
+        return self.answer
+
+
+def test_second_attempt_uses_smaller_context_and_more_tokens(tmp_path, monkeypatch):
+    monkeypatch.setenv("MAX_TOKENS", "512")
+    monkeypatch.setenv("RAG_FALLBACK_CONTEXT_CHARS", "1500")
+    kb = tmp_path / "kb.zip"
+    with zipfile.ZipFile(kb, "w") as archive:
+        archive.writestr("законы__НК.txt", BIG_TEXT)
+    client = FlakyClient(failures=1)
+    pipeline = RAGPipeline(Settings(), client)
+    pipeline.build(kb)
+    assert pipeline.answer("Какая ставка налога на прибыль?") == "Плата 450 000 рублей (п. 1.1)."
+    (first_len, first_tokens), (second_len, second_tokens) = client.calls
+    assert second_len < 3000 < first_len and first_tokens == 512 and second_tokens == 2048
+    assert pipeline.outcomes == {"small": 1}
+
+
+def test_extractive_answer_when_generation_keeps_failing(tmp_path):
+    pipeline = RAGPipeline(Settings(), FlakyClient(failures=10))
+    pipeline.build(make_kb(tmp_path))
+    answer = pipeline.answer("Какая арендная плата?")
+    assert answer.startswith("По документу «Договор аренды», п. 1.1: «") and "450 000" in answer
+    assert pipeline.outcomes == {"extractive": 1}
+
+
+def test_answer_without_llm_does_not_call_model(tmp_path):
+    client = FlakyClient(failures=0)
+    pipeline = RAGPipeline(Settings(), client)
+    pipeline.build(make_kb(tmp_path))
+    assert "450 000" in pipeline.answer_without_llm("Какая арендная плата?")
+    assert client.calls == []
+
+
+def test_extractive_answer_is_trimmed_on_sentence():
+    from legal_rag.prompting import extractive_answer
+
+    doc = KBDocument(0, "a.txt", "законы / ТК ст70", "Первое предложение. " * 100)
+    r = HybridRetriever(chunk_documents([doc]), [doc])
+    answer = extractive_answer(r.search("первое предложение", 1), r.docs, max_chars=200)
+    assert answer.startswith("По документу «ТК ст70»: «Первое предложение.") and answer.endswith("…»")
+    assert len(answer) < 260
