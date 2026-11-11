@@ -168,3 +168,49 @@ def test_context_headers_use_metadata_label():
     assert "Регламент согласования договоров, ред. от 01.03.2025; действует с 01.03.2025 ===" in context
     plain = build_context(hits, r.docs, meta_headers=False)
     assert "=== Документ 1: документы компании / Регламент ред" in plain and "УТРАТИЛ СИЛУ с" not in plain.split("\n")[0]
+
+
+def _corporate_kb():
+    docs = [
+        KBDocument(0, "документы компании__Договор поставки П-17.txt", "документы компании / Договор поставки",
+                   "ДОГОВОР ПОСТАВКИ № П-17/2024\n4. Оплата\n4.1. Оплата в течение 30 дней."),
+        KBDocument(1, "документы компании__Доп соглашение 1.txt", "документы компании / Доп соглашение",
+                   "ДОПОЛНИТЕЛЬНОЕ СОГЛАШЕНИЕ № 1\nк договору поставки № П-17/2024\n1. Пункт 4.1 изложить: оплата в течение 45 дней."),
+        KBDocument(2, "законы__НК_ст164_действующая.txt", "законы / НК ст164", BIG_TEXT),
+    ]
+    return HybridRetriever(chunk_documents(docs), docs)
+
+
+def test_corporate_full_adds_unretrieved_company_docs_whole():
+    r = _corporate_kb()
+    hits = [h for h in r.search("ставка прибыли 25 процентов", 8) if h.chunk.doc_id == 2]
+    assert hits  # поиск нашёл только норму
+    off = build_context(hits, r.docs, max_chars=3000)
+    assert "45 дней" not in off and "30 дней" not in off
+    on = build_context(hits, r.docs, max_chars=3000, corporate_full=True)
+    assert "4.1. Оплата в течение 30 дней." in on and "оплата в течение 45 дней" in on
+    assert on.index("НК РФ") < on.index("Договор поставки")  # найденное поиском — первым
+
+
+def test_corporate_full_has_own_budget_and_skips_what_does_not_fit():
+    r = _corporate_kb()
+    law_hits = [h for h in r.search("ставка прибыли 25 процентов", 8) if h.chunk.doc_id == 2]
+    law_only = build_context(law_hits, r.docs, mode="chunks", max_chars=3000)
+    full = build_context(law_hits, r.docs, mode="chunks", max_chars=3000, corporate_full=True)
+    # нормы не вытеснены документами компании: блок нормы тот же, что и без флага
+    assert full.startswith(law_only) and len(full) > len(law_only) + 100
+    # документ компании, не влезший в свой бюджет и не найденный поиском, пропускается целиком
+    tight = build_context(law_hits, r.docs, mode="chunks", max_chars=3000, corporate_full=True, corporate_max_chars=150)
+    assert "45 дней" not in tight and "30 дней" in tight
+
+
+def test_pipeline_passes_corporate_flag(monkeypatch):
+    monkeypatch.setenv("RAG_CORPORATE_FULL", "1")
+    monkeypatch.setenv("RAG_USE_EMBEDDINGS", "0")
+    pipeline = RAGPipeline(Settings(), FakeClient())
+    pipeline.retriever = _corporate_kb()
+    hits = [h for h in pipeline.retrieve("ставка прибыли 25 процентов") if h.chunk.doc_id == 2]
+    assert "45 дней" in pipeline.context(hits)
+    monkeypatch.setenv("RAG_CORPORATE_FULL", "0")
+    pipeline.settings = Settings()
+    assert "45 дней" not in pipeline.context(hits)

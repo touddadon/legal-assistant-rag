@@ -71,7 +71,14 @@ class RAGPipeline:
         assert self.retriever is not None
         s = self.settings
         return build_context(
-            hits, self.retriever.docs, s.context_mode, s.full_doc_max_chars, s.context_max_chars, s.meta_headers
+            hits,
+            self.retriever.docs,
+            s.context_mode,
+            s.full_doc_max_chars,
+            s.context_max_chars,
+            s.meta_headers,
+            corporate_full=s.corporate_full,
+            corporate_max_chars=s.corporate_max_chars,
         )
 
     def answer(self, question: str) -> str:
