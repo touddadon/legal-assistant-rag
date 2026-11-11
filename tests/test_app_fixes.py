@@ -69,3 +69,12 @@ def test_llm_provider_uses_retrying_client(monkeypatch):
     assert asyncio.run(provider.LLMProvider().answer("вопрос", [hit("текст")])) == "Ответ [doc-1-chunk]."
     assert asyncio.run(provider.LLMProvider().answer("вопрос", [hit("текст")])) == provider.FAILED_ANSWER
     assert calls == [3, 3]
+
+
+def test_citations_are_limited_to_referenced_chunks():
+    from app.rag.service import RAGService
+
+    a, b = hit("первый", "aaaaaaaa"), hit("второй", "bbbbbbbb")
+    a.chunk.id, b.chunk.id = "aaaaaaaa11", "bbbbbbbb22"
+    assert RAGService.cited_hits("Вывод [bbbbbbbb22].", [a, b]) == [b]
+    assert RAGService.cited_hits("Ответ без ссылок.", [a, b]) == [a, b]
