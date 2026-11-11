@@ -110,9 +110,11 @@ python solution.py --data-dir path/to/data --limit 5 --output /tmp/submission.cs
 ## Тесты
 
 ```bash
+pip install -r requirements-dev.txt   # requirements.txt организаторов + pytest
 pytest -q
 ```
 
+`requirements.txt` — разрешённый набор организаторов, его не меняем; инструменты разработки — в `requirements-dev.txt`.
 Офлайн-тесты используют deterministic hash embeddings и не заявляют успешность интеграции с реальной LLM. Команда проверки: `pytest -q`.
 
 ## Известные ограничения
