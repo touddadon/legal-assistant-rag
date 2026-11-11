@@ -24,8 +24,10 @@ VERDICTS = ("A>>B", "A>B", "A=B", "B>A", "B>>A")
 # оценка ответа B относительно A, как в регламенте
 B_SCORE = {"A>>B": 0.0, "A>B": 0.25, "A=B": 0.5, "B>A": 0.75, "B>>A": 1.0}
 
-COMPANY_PREFIX = "документы компании"  # короткие внутренние документы: судья видит их всегда
-FULL_DOC_CHARS = 40_000  # закон длиннее — показываем только окна вокруг excerpts
+# Документы не длиннее FULL_DOC_CHARS судья видит всегда и целиком: иначе верная ссылка ответа на статью,
+# которой нет в sources вопроса, выглядит для него выдумкой. Длиннее (большие статьи НК) — только если
+# это источник вопроса, и то окнами вокруг excerpts.
+FULL_DOC_CHARS = 40_000
 EXCERPT_WINDOW = 2_500
 
 SYSTEM_PROMPT = """Ты — эксперт-юрист и беспристрастный судья. Ты сравниваешь два ответа юридического ассистента на один вопрос сотрудника компании.
@@ -164,12 +166,9 @@ def _windows(text: str, needles: list[str], window: int = EXCERPT_WINDOW) -> str
 
 
 def build_reference(case: Case, docs: list[KBDocument]) -> tuple[str, str]:
-    """(перечень документов, тексты для судьи): все документы компании + источники вопроса."""
+    """(перечень документов, тексты для судьи): все документы обычного размера + большие источники вопроса."""
     titles = "\n".join(f"- {d.title}" for d in docs)
-    picked = [d for d in docs if d.name.startswith(COMPANY_PREFIX)]
-    for doc in docs:
-        if doc not in picked and any(s in doc.name for s in case.sources):
-            picked.append(doc)
+    picked = [d for d in docs if len(d.text) <= FULL_DOC_CHARS or any(s in d.name for s in case.sources)]
     blocks = []
     for doc in picked:
         body = doc.text if len(doc.text) <= FULL_DOC_CHARS else _windows(doc.text, case.excerpts)

@@ -97,7 +97,8 @@ def judge_all(cases: list[Case], answers: dict[str, str], baselines: dict[str, s
     docs = load_documents(kb)
 
     def chat(messages: list[dict]) -> str:
-        return client.chat(messages, model, temperature=0.0, max_tokens=2000)
+        # с запасом: модель может рассуждать до ответа, а пустой ответ — ошибка судьи
+        return client.chat(messages, model, temperature=0.0, max_tokens=6000)
 
     def one(case: Case) -> CaseResult:
         return judge_case(chat, case, answers.get(case.id, ""), baselines.get(case.id, case.golden), docs)

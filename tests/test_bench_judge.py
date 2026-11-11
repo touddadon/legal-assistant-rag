@@ -85,17 +85,19 @@ def test_judge_error_marks_case_after_retries():
     assert result.score is None and "JudgeError" in result.error
 
 
-def test_reference_has_company_docs_and_excerpt_window_for_big_law():
+def test_reference_has_all_regular_docs_and_windows_only_for_sourced_big_laws():
     big = "начало " * 10_000 + "Налогообложение производится по налоговой ставке 22 процента." + " хвост" * 10_000
     docs = [
         KBDocument(0, "документы компании__Договор.txt", "документы компании / Договор", "Текст договора"),
         KBDocument(1, "законы__НК_ст164_действующая.txt", "законы / НК ст164", big),
         KBDocument(2, "законы__ТК_ст70_действующая.txt", "законы / ТК ст70", "Испытание"),
+        KBDocument(3, "законы__НК_ст284_действующая.txt", "законы / НК ст284", "огромная " * 10_000),
     ]
     titles, reference = build_reference(CASE, docs)
-    assert titles.count("\n") == 2
+    assert titles.count("\n") == 3
     assert "Текст договора" in reference and "ставке 22 процента" in reference
-    assert "Испытание" not in reference  # не источник этого вопроса
+    assert "Испытание" in reference  # не источник вопроса, но ответ может на него сослаться
+    assert "огромная" not in reference  # большой закон не из источников вопроса
     assert len(reference) < 5_000
 
 
