@@ -66,6 +66,8 @@ class Settings:
     # все документы компании целиком в каждом запросе (свой бюджет), нормы — найденными фрагментами
     corporate_full: bool = field(default_factory=lambda: env_bool("RAG_CORPORATE_FULL", True))
     corporate_max_chars: int = field(default_factory=lambda: env_int("RAG_CORPORATE_MAX_CHARS", 40000, 0, 1_000_000))
+    # перечень всех документов базы (подписи из метаданных) в каждом запросе
+    catalog: bool = field(default_factory=lambda: env_bool("RAG_CATALOG", True))
     # контекст второй попытки, если первая генерация не удалась
     fallback_context_chars: int = field(default_factory=lambda: env_int("RAG_FALLBACK_CONTEXT_CHARS", 5000, 1000, 100_000))
     rerank: bool = field(default_factory=lambda: env_bool("RAG_RERANK", False))
@@ -85,7 +87,7 @@ class Settings:
             f"model={self.model} emb={self.emb_model if self.use_embeddings else 'off'} "
             f"rerank={self.reranker_model if self.rerank else 'off'} top_k={self.top_k} "
             f"context={self.context_mode}/{self.full_doc_max_chars}/{self.context_max_chars} "
-            f"meta_headers={int(self.meta_headers)} corporate={int(self.corporate_full)}/{self.corporate_max_chars} "
+            f"meta_headers={int(self.meta_headers)} corporate={int(self.corporate_full)}/{self.corporate_max_chars} catalog={int(self.catalog)} "
             f"workers={self.max_workers} temp={self.temperature} max_tokens={self.max_tokens} "
             f"reasoning_effort={self.reasoning_effort or 'default'}"
         )

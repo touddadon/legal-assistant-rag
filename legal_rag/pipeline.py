@@ -12,7 +12,7 @@ from .chunking import chunk_documents, chunk_search_text
 from .config import Settings
 from .kb import load_documents
 from .llm import LLMClient, LLMError
-from .prompting import FALLBACK_ANSWER, build_context, build_messages, extractive_answer
+from .prompting import FALLBACK_ANSWER, build_catalog, build_context, build_messages, extractive_answer
 from .retrieval import Hit, HybridRetriever
 
 MAX_ANSWER_CHARS = 10_000
@@ -33,6 +33,7 @@ class RAGPipeline:
         self.settings = settings
         self.client = client
         self.retriever: HybridRetriever | None = None
+        self.catalog = ""  # перечень всех документов базы для промпта (RAG_CATALOG)
         self.outcomes: Counter[str] = Counter()  # как получен ответ: full / small / extractive / empty
         self._lock = threading.Lock()
 
@@ -47,6 +48,7 @@ class RAGPipeline:
         if self.settings.use_embeddings:
             embed = lambda texts: self.client.embed(texts, self.settings.emb_model)  # noqa: E731
         self.retriever = HybridRetriever(chunks, docs, embed=embed)
+        self.catalog = build_catalog(docs) if self.settings.catalog else ""
         print(
             f"База знаний: {len(docs)} документов, {len(chunks)} фрагментов, "
             f"плотный поиск: {'да' if self.retriever.dense_enabled else 'нет'}",
@@ -100,7 +102,7 @@ class RAGPipeline:
         ]
         for name, context, max_tokens in attempts:
             try:
-                answer = self.client.chat(build_messages(question, context), s.model, s.temperature, max_tokens)
+                answer = self.client.chat(build_messages(question, context, catalog=self.catalog), s.model, s.temperature, max_tokens)
                 self._count(name)
                 return clean_answer(answer)
             except LLMError as exc:

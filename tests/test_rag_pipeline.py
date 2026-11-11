@@ -4,7 +4,7 @@ from legal_rag.chunking import chunk_documents
 from legal_rag.config import Settings
 from legal_rag.kb import KBDocument
 from legal_rag.pipeline import RAGPipeline, clean_answer
-from legal_rag.prompting import FALLBACK_ANSWER, build_context
+from legal_rag.prompting import FALLBACK_ANSWER, build_catalog, build_context
 from legal_rag.retrieval import HybridRetriever
 from legal_rag.llm import LLMError
 
@@ -214,3 +214,32 @@ def test_pipeline_passes_corporate_flag(monkeypatch):
     monkeypatch.setenv("RAG_CORPORATE_FULL", "0")
     pipeline.settings = Settings()
     assert "45 дней" not in pipeline.context(hits)
+
+
+def test_catalog_lists_every_document_grouped():
+    r = _corporate_kb()
+    catalog = build_catalog(r.docs)
+    lines = catalog.split("\n")
+    assert lines[0] == "Документы компании:" and "Нормативные акты:" in lines
+    assert "- Договор поставки № П-17/2024" in catalog
+    assert "- Дополнительное соглашение № 1; к договору поставки № П-17/2024" in catalog
+    assert lines.index("Нормативные акты:") > lines.index("- Договор поставки № П-17/2024")
+
+
+def test_pipeline_sends_catalog_only_when_enabled(monkeypatch, tmp_path):
+    monkeypatch.setenv("RAG_USE_EMBEDDINGS", "0")
+    kb = tmp_path / "kb.zip"
+    with zipfile.ZipFile(kb, "w") as z:
+        z.writestr("документы компании__Договор.txt", "ДОГОВОР ПОСТАВКИ № П-17/2024\n4.1. Оплата в течение 30 дней.")
+        z.writestr("законы__НК_ст164_действующая.txt", "Источник: Статья 164. НК РФ Налоговые ставки. Кодекс\nСтавка 20 процентов.")
+        z.writestr("законы__ТК_ст70_действующая.txt", "Источник: Статья 70. ТК РФ Испытание. Кодекс\nИспытание до трех месяцев.")
+        z.writestr("документы компании__Записка.txt", "СЛУЖЕБНАЯ ЗАПИСКА № 7\nОригиналы хранятся пять лет.")
+    for flag, expected in (("1", True), ("0", False)):
+        monkeypatch.setenv("RAG_CATALOG", flag)
+        client = FakeClient()
+        pipeline = RAGPipeline(Settings(), client)
+        pipeline.build(kb)
+        pipeline.answer("Какой срок оплаты по договору П-17/2024?")
+        user = client.messages[1]["content"]
+        assert ("Перечень всех документов базы знаний" in user) is expected
+        assert ("- НК РФ, ст. 164 «Налоговые ставки»; действующая редакция" in user) is expected

@@ -114,10 +114,32 @@ def build_context(
     return "\n\n".join(blocks)
 
 
-def build_messages(question: str, context: str, today: date | None = None) -> list[dict]:
+CATALOG_NOTE = (
+    "Это полный перечень базы знаний: других документов в ней нет. Если вопрос касается договора, "
+    "контрагента, закона или статьи, которых нет в перечне, прямо скажи, что такого документа в базе знаний нет, "
+    "и ответь на ту часть вопроса, которую подтверждают документы из перечня. Если документ есть в перечне, "
+    "но его текста нет среди приведённых ниже, не делай выводов о его содержании по названию."
+)
+
+
+def build_catalog(docs: dict[int, KBDocument] | list[KBDocument]) -> str:
+    """Перечень всех документов базы: подписи из метаданных, сначала документы компании, затем нормы."""
+    items = list(docs.values()) if isinstance(docs, dict) else list(docs)
+    corporate = [d for d in items if d.meta.category == CORPORATE]
+    laws = [d for d in items if d.meta.category != CORPORATE]
+    sections = []
+    for title, group in (("Документы компании", corporate), ("Нормативные акты", laws)):
+        if group:
+            sections.append(f"{title}:\n" + "\n".join(f"- {d.meta.label}" for d in group))
+    return "\n".join(sections)
+
+
+def build_messages(question: str, context: str, today: date | None = None, catalog: str = "") -> list[dict]:
     today = today or date.today()
+    catalog_part = f"Перечень всех документов базы знаний:\n{catalog}\n\n{CATALOG_NOTE}\n\n" if catalog else ""
     user = (
         f"Сегодня {today.strftime('%d.%m.%Y')}.\n\n"
+        f"{catalog_part}"
         f"Документы из базы знаний:\n\n{context}\n\n"
         f"Вопрос:\n{question}"
     )
