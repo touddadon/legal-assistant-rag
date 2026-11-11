@@ -45,3 +45,27 @@ def test_article_is_inherited_by_following_paragraphs():
         ParsedBlock("Статья 71. Результат испытания"),
     ])
     assert [(c.article, c.paragraph) for c in chunks] == [("70", None), ("70", "2"), ("70", "2"), ("71", None)]
+
+
+def test_llm_provider_uses_retrying_client(monkeypatch):
+    import asyncio
+
+    from app.core.config import settings
+    from app.llm import provider
+    from legal_rag.llm import LLMError
+
+    monkeypatch.setattr(settings, "llm_base_url", "http://llm/v1")
+    monkeypatch.setattr(settings, "llm_model", "m")
+    monkeypatch.setattr(settings, "llm_api_key", "k")
+    calls = []
+
+    def fake_chat(self, messages, model, temperature, max_tokens):
+        calls.append(self.max_retries)
+        if len(calls) == 1:
+            return "Ответ [doc-1-chunk]."
+        raise LLMError("down")
+
+    monkeypatch.setattr(provider.LLMClient, "chat", fake_chat)
+    assert asyncio.run(provider.LLMProvider().answer("вопрос", [hit("текст")])) == "Ответ [doc-1-chunk]."
+    assert asyncio.run(provider.LLMProvider().answer("вопрос", [hit("текст")])) == provider.FAILED_ANSWER
+    assert calls == [3, 3]
