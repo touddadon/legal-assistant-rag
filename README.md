@@ -111,6 +111,9 @@ python solution.py --data-dir path/to/data --sample 4 --output /tmp/submission.c
 | `RAG_TIME_BUDGET_SEC` | после этого времени новые вопросы получают заглушку | `1020` |
 | `RAG_REQUEST_TIMEOUT`, `RAG_MAX_RETRIES` | тайм-аут и число повторов одного запроса | `120`, `4` |
 
+Перед сабмитом версию стоит прогнать локальным бенчмарком: `python -m bench run --label <имя> --demo-dir <материалы>`
+(ответы через `solution.py`, LLM-судья по алгоритму регламента, сравнение версий) — см. [`bench/README.md`](bench/README.md).
+
 ## Тесты
 
 ```bash
