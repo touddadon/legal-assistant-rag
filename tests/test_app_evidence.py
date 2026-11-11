@@ -1,0 +1,34 @@
+from app.models.entities import Chunk, Document
+from app.retrieval.hybrid import SearchHit
+from app.verification.evidence import EvidenceStatus, EvidenceSufficiencyGate
+
+
+def hit(text: str, doc_id: str = "doc-1") -> SearchHit:
+    document = Document(id=doc_id, title="Правила", filename="rules.txt", content_hash=doc_id, version="1", owner="default")
+    chunk = Chunk(id=f"{doc_id}-chunk", document_id=doc_id, ordinal=0, text=text)
+    chunk.document = document
+    return SearchHit(chunk, document, 0.1)
+
+
+def test_single_prohibition_is_not_a_contradiction():
+    hits = [hit("Субаренда не допускается без согласия.", "a"), hit("Субаренда оформляется письменно.", "b")]
+    decision = EvidenceSufficiencyGate().evaluate("Допускается ли субаренда?", hits)
+    assert decision.status == EvidenceStatus.ANSWERED
+    assert not decision.limitations
+
+
+def test_permission_and_prohibition_are_a_contradiction():
+    hits = [hit("Субаренда допускается.", "a"), hit("Субаренда не допускается.", "b")]
+    decision = EvidenceSufficiencyGate().evaluate("Допускается ли субаренда?", hits)
+    assert decision.status == EvidenceStatus.PARTIAL and decision.limitations
+
+
+def test_overlap_on_stopwords_only_is_insufficient():
+    decision = EvidenceSufficiencyGate().evaluate("Что и как в этом случае?", [hit("Что и как в банке.")])
+    assert decision.status == EvidenceStatus.INSUFFICIENT_EVIDENCE
+
+
+def test_one_common_word_out_of_many_is_insufficient():
+    question = "Какой размер пособия по беременности и родам положен сотруднице?"
+    decision = EvidenceSufficiencyGate().evaluate(question, [hit("Размер арендной платы составляет 450 000 рублей.")])
+    assert decision.status == EvidenceStatus.INSUFFICIENT_EVIDENCE
