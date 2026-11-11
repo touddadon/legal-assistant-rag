@@ -1,0 +1,99 @@
+"""Клиент OpenAI-совместимого прокси: chat, embeddings, rerank.
+
+Ограниченное число повторов с экспоненциальной паузой на 429 / 5xx / сетевых ошибках,
+с учётом общего дедлайна прогона. Ключи не логируются.
+"""
+
+from __future__ import annotations
+
+import random
+import re
+import sys
+import time
+
+import httpx
+import numpy as np
+
+RETRY_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
+THINK_RE = re.compile(r"<think>.*?</think>", re.S)
+
+
+class LLMError(RuntimeError):
+    pass
+
+
+class LLMClient:
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        timeout: float = 60.0,
+        max_retries: int = 3,
+        deadline: float | None = None,
+        embed_key: str | None = None,
+        rerank_key: str | None = None,
+    ) -> None:
+        if not base_url:
+            raise LLMError("Не задан LLM_BASE_URL (или OPENAI_BASE_URL)")
+        self.base_url = base_url.rstrip("/")
+        self.keys = {"chat": api_key, "embed": embed_key or api_key, "rerank": rerank_key or api_key}
+        self.max_retries = max_retries
+        self.deadline = deadline  # time.monotonic(), после которого новые попытки не делаем
+        self.http = httpx.Client(timeout=timeout)
+
+    def close(self) -> None:
+        self.http.close()
+
+    def _post(self, path: str, kind: str, payload: dict) -> dict:
+        headers = {"Authorization": f"Bearer {self.keys[kind]}"} if self.keys[kind] else {}
+        last_error: Exception | None = None
+        for attempt in range(self.max_retries + 1):
+            if self.deadline is not None and time.monotonic() > self.deadline:
+                raise LLMError(f"{path}: истёк бюджет времени") from last_error
+            try:
+                response = self.http.post(self.base_url + path, json=payload, headers=headers)
+                if response.status_code in RETRY_STATUS:
+                    raise httpx.HTTPStatusError(f"HTTP {response.status_code}", request=response.request, response=response)
+                response.raise_for_status()
+                return response.json()
+            except (httpx.TransportError, httpx.HTTPStatusError, ValueError) as exc:
+                last_error = exc
+                status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                if status is not None and status not in RETRY_STATUS:
+                    raise LLMError(f"{path}: HTTP {status}") from exc
+                if attempt == self.max_retries:
+                    break
+                delay = min(30.0, 2**attempt) + random.uniform(0, 0.5)
+                retry_after = exc.response.headers.get("retry-after") if status else None
+                if retry_after and retry_after.replace(".", "", 1).isdigit():
+                    delay = min(30.0, float(retry_after))
+                print(f"{path}: попытка {attempt + 1} не удалась ({type(exc).__name__} {status or ''}), пауза {delay:.1f} c", file=sys.stderr)
+                time.sleep(delay)
+        raise LLMError(f"{path}: исчерпаны повторы") from last_error
+
+    def chat(self, messages: list[dict], model: str, temperature: float = 0.0, max_tokens: int = 1024) -> str:
+        payload = {"model": model, "messages": messages, "temperature": temperature, "max_tokens": max_tokens}
+        result = self._post("/chat/completions", "chat", payload)
+        try:
+            content = result["choices"][0]["message"].get("content") or ""
+        except (KeyError, IndexError, TypeError) as exc:
+            raise LLMError("chat: неожиданный формат ответа") from exc
+        content = THINK_RE.sub("", content).strip()
+        if not content:
+            raise LLMError("chat: модель вернула пустой ответ")
+        return content
+
+    def embed(self, texts: list[str], model: str) -> np.ndarray:
+        result = self._post("/embeddings", "embed", {"model": model, "input": texts, "encoding_format": "float"})
+        data = result.get("data") or []
+        if len(data) != len(texts):
+            raise LLMError(f"embeddings: получено {len(data)} векторов из {len(texts)}")
+        ordered = sorted(enumerate(data), key=lambda p: int(p[1].get("index", p[0])))
+        return np.asarray([item["embedding"] for _, item in ordered], dtype="float32")
+
+    def rerank(self, query: str, documents: list[str], model: str, top_n: int) -> list[tuple[int, float]]:
+        payload = {"model": model, "query": query, "documents": documents, "top_n": min(top_n, len(documents))}
+        result = self._post("/rerank", "rerank", payload)
+        items = result.get("results", result.get("data", []))
+        ranked = [(int(i["index"]), float(i.get("relevance_score", i.get("score", 0.0)))) for i in items]
+        return [(i, s) for i, s in ranked if 0 <= i < len(documents)]
