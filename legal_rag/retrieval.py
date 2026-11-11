@@ -86,7 +86,8 @@ class HybridRetriever:
     def bm25_ranking(self, query: str) -> list[int]:
         scores = self.bm25.get_scores(tokenize(query) or ["_"])
         order = np.argsort(-scores, kind="stable")[: self.pool]
-        return [int(i) for i in order if scores[i] > 0]
+        # != 0, а не > 0: в маленькой базе idf частых слов у BM25Okapi отрицательный
+        return [int(i) for i in order if scores[i] != 0]
 
     def dense_ranking(self, query: str) -> list[int]:
         if self.vectors is None or self.embed is None:
