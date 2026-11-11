@@ -57,14 +57,20 @@ def test_two_rounds_with_swapped_positions():
     assert result.score == 0.625
 
 
-def test_fabrication_zeroes_only_that_round_and_only_for_ours():
+def test_fabrication_in_any_round_zeroes_the_question():
     # раунд 1: наш ответ — B, выдумка у B; раунд 2: наш — A, выдумка только у baseline (B)
     replies = iter([judgement("B>>A", fab_b=["ст. 999"]), judgement("A>B", fab_b=["чужая"])])
     result = judge_case(lambda _: next(replies), CASE, "НАШ", "БАЗА", docs=[])
-    assert [r.score for r in result.rounds] == [0.0, 0.75]
+    assert [r.score for r in result.rounds] == [1.0, 0.75]  # вердикты сохраняем для отчёта
     assert result.rounds[0].fabrications_ours == ["ст. 999"]
     assert result.rounds[1].fabrications_baseline == ["чужая"]
-    assert result.fabricated
+    assert result.fabricated and result.score == 0.0
+
+
+def test_baseline_fabrication_does_not_zero_ours():
+    replies = iter([judgement("B>A", fab_a=["чужая"]), judgement("A>B", fab_b=["чужая"])])
+    result = judge_case(lambda _: next(replies), CASE, "НАШ", "БАЗА", docs=[])
+    assert not result.fabricated and result.score == 0.75
 
 
 def test_judge_error_marks_case_after_retries():
@@ -99,7 +105,7 @@ def make_result(score, answer="один два", fabricated=False):
 
 
 def test_summarize_follows_regulation_formula():
-    results = [make_result(1.0), make_result(0.5), make_result(0.0, fabricated=True), make_result(0.75)]
+    results = [make_result(1.0), make_result(0.5), make_result(0.75, fabricated=True), make_result(0.75)]
     results.append(CaseResult("e", "t", "dev", "own", "q", "g", "a", "b", error="сбой"))
     summary = summarize(results)
     assert summary["match_rate"] == pytest.approx(2.25 / 4)

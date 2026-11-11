@@ -2,8 +2,9 @@
 
 Каждый вопрос судится дважды: раунд 1 — A = baseline, B = наш ответ; раунд 2 — наоборот.
 Судья выбирает вердикт A>>B / A>B / A=B / B>A / B>>A и перечисляет выдуманные факты каждого ответа.
-Вердикт переводится в оценку нашего ответа (1 / 0.75 / 0.5 / 0.25 / 0); раунд, в котором у нашего
-ответа найден выдуманный факт, даёт 0. Балл за вопрос — среднее двух раундов.
+Вердикт переводится в оценку нашего ответа (1 / 0.75 / 0.5 / 0.25 / 0); балл за вопрос — среднее двух
+раундов. Если хотя бы в одном раунде у нашего ответа найден выдуманный факт, балл за вопрос — 0
+(«выдуманный факт полностью обнуляет оценку за вопрос»).
 
 Baseline организаторов нам неизвестен; по умолчанию его роль играет эталонный ответ, то есть
 0.5 означает «не хуже эталона».
@@ -95,6 +96,8 @@ class CaseResult:
     def score(self) -> float | None:
         if self.error or not self.rounds:
             return None
+        if self.fabricated:
+            return 0.0
         return sum(r.score for r in self.rounds) / len(self.rounds)
 
     @property
@@ -199,9 +202,8 @@ def judge_case(chat, case: Case, answer: str, baseline: str, docs: list[KBDocume
             result.error = last_error
             return result
         ours_key, base_key = ("fabrications_b", "fabrications_a") if ours_position == "B" else ("fabrications_a", "fabrications_b")
-        fabrications = data[ours_key]
-        score = 0.0 if fabrications else ours_score(data["verdict"], ours_position)
-        result.rounds.append(Round(ours_position, data["verdict"], fabrications, data[base_key], data["reason"], score))
+        score = ours_score(data["verdict"], ours_position)  # обнуление за выдумку — в CaseResult.score
+        result.rounds.append(Round(ours_position, data["verdict"], data[ours_key], data[base_key], data["reason"], score))
     return result
 
 
