@@ -93,11 +93,11 @@ class RAGPipeline:
             except LLMError as exc:
                 print(f"Генерация ({name}, {len(context)} символов) не удалась: {exc}", file=sys.stderr, flush=True)
         self._count("extractive")
-        return clean_answer(extractive_answer(hits, self.retriever.docs))
+        return clean_answer(extractive_answer(question, hits, self.retriever.docs))
 
     def answer_without_llm(self, question: str) -> str:
         """Когда бюджет времени исчерпан: только поиск и цитата, без запросов к модели."""
         hits = self.retrieve(question)
         self._count("extractive" if hits else "empty")
         assert self.retriever is not None
-        return clean_answer(extractive_answer(hits, self.retriever.docs))
+        return clean_answer(extractive_answer(question, hits, self.retriever.docs))

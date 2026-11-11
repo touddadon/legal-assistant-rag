@@ -122,7 +122,8 @@ def test_extractive_answer_when_generation_keeps_failing(tmp_path):
     pipeline = RAGPipeline(Settings(), FlakyClient(failures=10))
     pipeline.build(make_kb(tmp_path))
     answer = pipeline.answer("Какая арендная плата?")
-    assert answer.startswith("По документу «Договор аренды», п. 1.1: «") and "450 000" in answer
+    assert answer.startswith("Надёжно ответить по базе знаний не удалось")
+    assert "«Договор аренды», п. 1.1: «" in answer and "450 000" in answer
     assert pipeline.outcomes == {"extractive": 1}
 
 
@@ -139,6 +140,15 @@ def test_extractive_answer_is_trimmed_on_sentence():
 
     doc = KBDocument(0, "a.txt", "законы / ТК ст70", "Первое предложение. " * 100)
     r = HybridRetriever(chunk_documents([doc]), [doc])
-    answer = extractive_answer(r.search("первое предложение", 1), r.docs, max_chars=200)
-    assert answer.startswith("По документу «ТК ст70»: «Первое предложение.") and answer.endswith("…»")
-    assert len(answer) < 260
+    answer = extractive_answer("первое предложение", r.search("первое предложение", 1), r.docs, max_chars=200)
+    assert "«ТК ст70»: «Первое предложение." in answer and answer.endswith("…»")
+    assert len(answer) < 400
+
+
+def test_extractive_answer_refuses_when_fragment_is_unrelated():
+    from legal_rag.prompting import extractive_answer
+
+    r = HybridRetriever(chunk_documents([SMALL]), [SMALL])
+    hits = r.search("арендная плата", 1)
+    question = "Какой размер пособия по беременности и родам положен сотруднице, если плата"
+    assert extractive_answer(question, hits, r.docs) == FALLBACK_ANSWER

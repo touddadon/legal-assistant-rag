@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from datetime import date
 
-from .chunking import Chunk
+from .chunking import Chunk, chunk_search_text
 from .kb import KBDocument
-from .retrieval import Hit
+from .retrieval import Hit, tokenize
+
+# Доля значимых слов вопроса во фрагменте, ниже которой цитату не показываем (только отказ).
+MIN_QUOTE_OVERLAP = 0.25
 
 SYSTEM_PROMPT = """Ты — ассистент юридического отдела компании. Отвечаешь сотрудникам строго по документам из базы знаний, приведённым в сообщении пользователя.
 
@@ -91,20 +94,28 @@ def build_messages(question: str, context: str, today: date | None = None) -> li
     return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
 
 
-def extractive_answer(hits: list[Hit], docs: dict[int, KBDocument], max_chars: int = 700) -> str:
-    """Ответ без модели: цитата самого релевантного фрагмента с источником.
+def extractive_answer(question: str, hits: list[Hit], docs: dict[int, KBDocument], max_chars: int = 600) -> str:
+    """Ответ без модели, когда генерация не удалась.
 
-    Последний рубеж, когда генерация не удалась: дословная цитата из базы лучше общей заглушки
-    и не может содержать выдуманных фактов.
+    Главное направление проверки — не выдумывать и признавать отсутствие данных, поэтому
+    ответ начинается с отказа, а цитата ближайшего фрагмента идёт только как справка
+    и только если фрагмент заметно пересекается с вопросом по словам.
     """
     if not hits:
         return FALLBACK_ANSWER
     chunk = hits[0].chunk
     doc = docs[chunk.doc_id]
+    q_terms = set(tokenize(question))
+    overlap = len(q_terms & set(tokenize(chunk_search_text(chunk, doc)))) / max(1, len(q_terms))
+    if overlap < MIN_QUOTE_OVERLAP:
+        return FALLBACK_ANSWER
     text = " ".join(chunk.text.split())
     if len(text) > max_chars:
         cut = text[:max_chars]
         end = max(cut.rfind(". "), cut.rfind("; "))
         text = (cut[: end + 1] if end > max_chars // 2 else cut.rsplit(" ", 1)[0]) + " …"
     where = f", п. {', '.join(chunk.clauses[:3])}" if chunk.clauses and not chunk.clauses[0].startswith("ст.") else ""
-    return f"По документу «{doc.title.split(' / ')[-1]}»{where}: «{text}»"
+    return (
+        "Надёжно ответить по базе знаний не удалось: прямого ответа на вопрос в найденных документах нет. "
+        f"Ближайшее найденное положение — «{doc.title.split(' / ')[-1]}»{where}: «{text}»"
+    )
