@@ -91,7 +91,7 @@ scripts/run_submission_docker.sh dist/submission-<commit>.zip path/to/data   # �
 ```bash
 LLM_BASE_URL=http://127.0.0.1:1234/v1 LLM_MODEL=qwen/qwen3.8-27b \
 EMB_MODEL=text-embedding-nomic-embed-text-v1.5 MAX_TOKENS=4096 MAX_WORKERS=1 RAG_REQUEST_TIMEOUT=600 \
-python solution.py --data-dir path/to/data --limit 5 --output /tmp/submission.csv
+python solution.py --data-dir path/to/data --sample 4 --output /tmp/submission.csv   # 4 случайных вопроса
 ```
 
 Ручки для абляций (переменные окружения, платформенные `TOP_K` и `CHUNKER` не используются):

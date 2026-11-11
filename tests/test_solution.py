@@ -60,3 +60,18 @@ def test_solution_end_to_end_with_fake_llm(data_dir, tmp_path, monkeypatch):
     with output.open(encoding="utf-8", newline="") as f:
         rows = list(csv.reader(f))
     assert rows == [["id", "answer"], ["1", "Арендная плата — 450 000 рублей (п. 1.1)."], ["2", FALLBACK_ANSWER]]
+
+
+def test_sample_is_reproducible(data_dir, tmp_path, monkeypatch):
+    monkeypatch.setattr(solution.LLMClient, "chat", lambda self, *a: "ok")
+    monkeypatch.setattr(solution.LLMClient, "embed", lambda self, texts, model: (_ for _ in ()).throw(RuntimeError("no")))
+    monkeypatch.setenv("LLM_BASE_URL", "http://fake/v1")
+    ids = []
+    for _ in range(2):
+        output = tmp_path / "s.csv"
+        argv = ["solution.py", "--data-dir", str(data_dir), "--output", str(output), "--sample", "1", "--seed", "7"]
+        monkeypatch.setattr(sys, "argv", argv)
+        solution.main()
+        with output.open(encoding="utf-8", newline="") as f:
+            ids.append([row[0] for row in csv.reader(f)][1:])
+    assert ids[0] == ids[1] and len(ids[0]) == 1

@@ -1,7 +1,7 @@
 """Точка входа сабмита: DATA_DIR/questions.csv + база знаний -> ./submission.csv.
 
 На платформе запускается без аргументов. Локально:
-    python solution.py --data-dir path/to/data --limit 5 --output /tmp/submission.csv
+    python solution.py --data-dir path/to/data --sample 4 --output /tmp/submission.csv
 
 В ZIP модули legal_rag превращаются в плоские legal_rag_*.py (scripts/build_submission.py).
 """
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import random
 import sys
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
@@ -28,6 +29,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--data-dir", type=Path, help="каталог с questions.csv и базой знаний (по умолчанию DATA_DIR)")
     parser.add_argument("--output", type=Path, default=Path("submission.csv"))
     parser.add_argument("--limit", type=int, help="ответить только на первые N вопросов (локальная отладка)")
+    parser.add_argument("--sample", type=int, help="ответить на N случайных вопросов (быстрая локальная проверка)")
+    parser.add_argument("--seed", type=int, help="seed для --sample, чтобы повторить ту же выборку")
     return parser.parse_args()
 
 
@@ -43,6 +46,11 @@ def main() -> int:
     questions = read_questions(find_input(settings.data_dir, "questions.csv"))
     if args.limit:
         questions = questions[: args.limit]
+    if args.sample and args.sample < len(questions):
+        seed = args.seed if args.seed is not None else random.randrange(10_000)
+        picked = set(random.Random(seed).sample(range(len(questions)), args.sample))
+        questions = [q for i, q in enumerate(questions) if i in picked]
+        print(f"Случайная выборка --sample {args.sample} --seed {seed}: id {[qid for qid, _ in questions]}", flush=True)
     answers = {qid: FALLBACK_ANSWER for qid, _ in questions}
 
     def save() -> None:
