@@ -36,8 +36,8 @@ def build_context(
     hits: list[Hit],
     docs: dict[int, KBDocument],
     mode: str = "docs",
-    full_doc_max_chars: int = 15000,
-    max_chars: int = 40000,
+    full_doc_max_chars: int = 6000,
+    max_chars: int = 12000,
 ) -> str:
     """Группирует найденные фрагменты по документам в порядке релевантности.
 

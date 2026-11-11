@@ -59,8 +59,8 @@ class Settings:
     # chunks — модели отдаются только найденные фрагменты;
     # docs — найденные документы целиком, если они не длиннее full_doc_max_chars, иначе фрагменты.
     context_mode: str = field(default_factory=lambda: env("RAG_CONTEXT_MODE", default="docs"))
-    full_doc_max_chars: int = field(default_factory=lambda: env_int("RAG_FULL_DOC_MAX_CHARS", 15000, 0, 1_000_000))
-    context_max_chars: int = field(default_factory=lambda: env_int("RAG_CONTEXT_MAX_CHARS", 40000, 2000, 1_000_000))
+    full_doc_max_chars: int = field(default_factory=lambda: env_int("RAG_FULL_DOC_MAX_CHARS", 6000, 0, 1_000_000))
+    context_max_chars: int = field(default_factory=lambda: env_int("RAG_CONTEXT_MAX_CHARS", 12000, 2000, 1_000_000))
     # контекст второй попытки, если первая генерация не удалась
     fallback_context_chars: int = field(default_factory=lambda: env_int("RAG_FALLBACK_CONTEXT_CHARS", 5000, 1000, 100_000))
     rerank: bool = field(default_factory=lambda: env_bool("RAG_RERANK", False))
