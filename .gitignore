@@ -26,3 +26,6 @@ submission.csv
 .idea/
 .vscode/
 .DS_Store
+
+# Собранные сабмиты
+dist/
