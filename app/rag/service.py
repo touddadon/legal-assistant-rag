@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import uuid
 from datetime import date
 from pathlib import Path
@@ -16,6 +17,8 @@ from app.schemas.api import AskResponse, Citation, DocumentResponse, SearchRespo
 from app.llm.provider import LLMProvider
 from app.verification.citations import CitationVerifier
 from app.verification.evidence import EvidenceSufficiencyGate
+
+CITED_ID_RE = re.compile(r"\[([0-9a-f]{8,64})\]")
 
 
 class RAGService:
@@ -61,11 +64,17 @@ class RAGService:
     async def ask(self, question: str, top_k: int, owner: str = "default", jurisdiction: str | None = None, as_of: date | None = None) -> AskResponse:
         hits = self.retriever.search(question, top_k, owner, jurisdiction, as_of)
         decision = self.gate.evaluate(question, hits)
-        citations = []
-        for hit in decision.allowed:
-            check = self.citation_verifier.verify(hit, hit.chunk.text)
-            if check.valid:
-                citations.append(Citation(document_id=hit.document.id, version=hit.document.version, chunk_id=hit.chunk.id, title=hit.document.title, page=hit.chunk.page, article=hit.chunk.article, paragraph=hit.chunk.paragraph, exact_quote=hit.chunk.text, source_reference=f"{hit.document.filename}#{hit.chunk.ordinal}"))
         answer = await self.llm.answer(question, decision.allowed) if decision.allowed else "Недостаточно доступных доказательств для надежного юридического вывода."
+        citations = []
+        for hit in self.cited_hits(answer, decision.allowed):
+            if self.citation_verifier.verify(hit).valid:
+                citations.append(Citation(document_id=hit.document.id, version=hit.document.version, chunk_id=hit.chunk.id, title=hit.document.title, page=hit.chunk.page, article=hit.chunk.article, paragraph=hit.chunk.paragraph, exact_quote=hit.chunk.text, source_reference=f"{hit.document.filename}#{hit.chunk.ordinal}"))
         claims = [answer] if decision.status != "INSUFFICIENT_EVIDENCE" and citations else []
         return AskResponse(question=question, status=decision.status.value, answer=answer, claims=claims, citations=citations, missing_information=decision.missing, limitations=decision.limitations, retrieval_metadata={"returned": len(hits), "authorized": len(decision.allowed), "method": "BM25+semantic+RRF"}, request_id=uuid.uuid4().hex)
+
+    @staticmethod
+    def cited_hits(answer: str, hits: list[SearchHit]) -> list[SearchHit]:
+        """Фрагменты, на которые модель сослалась как [chunk_id]; без ссылок (офлайн-режим) — все допущенные."""
+        cited = set(CITED_ID_RE.findall(answer))
+        referenced = [h for h in hits if h.chunk.id in cited]
+        return referenced or hits

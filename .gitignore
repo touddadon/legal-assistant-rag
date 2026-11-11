@@ -26,3 +26,9 @@ submission.csv
 .idea/
 .vscode/
 .DS_Store
+
+# Собранные сабмиты
+dist/
+
+# Результаты локального бенчмарка
+bench/runs/

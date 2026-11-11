@@ -1,0 +1,85 @@
+"""Настройки сабмита из окружения.
+
+Переменные платформы (см. docs/technical-regulations.md) читаются со всеми синонимами.
+Свои ручки для абляций — с префиксом RAG_, чтобы не конфликтовать с платформой:
+платформенные TOP_K / CHUNKER настроены под их baseline, мы их не используем.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+def env(*names: str, default: str = "") -> str:
+    for name in names:
+        value = os.getenv(name, "").strip()
+        if value and value != name:  # платформа может подставить имя вместо значения
+            return value
+    return default
+
+
+def env_int(name: str, default: int, low: int, high: int) -> int:
+    try:
+        return max(low, min(high, int(env(name, default=str(default)))))
+    except ValueError:
+        return default
+
+
+def env_float(name: str, default: float, low: float, high: float) -> float:
+    try:
+        return max(low, min(high, float(env(name, default=str(default)))))
+    except ValueError:
+        return default
+
+
+def env_bool(name: str, default: bool) -> bool:
+    value = env(name, default="1" if default else "0").lower()
+    return value in {"1", "true", "yes", "on"}
+
+
+@dataclass
+class Settings:
+    data_dir: Path = field(default_factory=lambda: Path(env("DATA_DIR", default="data")))
+    base_url: str = field(default_factory=lambda: env("LLM_BASE_URL", "BASE_URL", "OPENAI_BASE_URL").rstrip("/"))
+    api_key: str = field(default_factory=lambda: env("LLM_API_KEY", "OPENAI_API_KEY"))
+    embed_key: str = field(default_factory=lambda: env("EMBEDDER_API_KEY", "LLM_API_KEY", "OPENAI_API_KEY"))
+    rerank_key: str = field(default_factory=lambda: env("RERANKER_API_KEY", "LLM_API_KEY", "OPENAI_API_KEY"))
+    model: str = field(default_factory=lambda: env("LLM_MODEL", "GEN_MODEL", "OPENAI_MODEL", default="deepseek/deepseek-v4.1-flash"))
+    emb_model: str = field(default_factory=lambda: env("EMB_MODEL", default="baai/bge-m3"))
+    reranker_model: str = field(default_factory=lambda: env("RERANKER_MODEL", default="cohere/rerank-5-fast"))
+    temperature: float = field(default_factory=lambda: env_float("TEMPERATURE", 0.0, 0.0, 2.0))
+    max_tokens: int = field(default_factory=lambda: env_int("MAX_TOKENS", 1024, 128, 8192))
+    max_workers: int = field(default_factory=lambda: env_int("MAX_WORKERS", 4, 1, 16))
+
+    # --- ручки для абляций ---
+    top_k: int = field(default_factory=lambda: env_int("RAG_TOP_K", 8, 1, 50))
+    use_embeddings: bool = field(default_factory=lambda: env_bool("RAG_USE_EMBEDDINGS", True))
+    # chunks — модели отдаются только найденные фрагменты;
+    # docs — найденные документы целиком, если они не длиннее full_doc_max_chars, иначе фрагменты.
+    context_mode: str = field(default_factory=lambda: env("RAG_CONTEXT_MODE", default="docs"))
+    full_doc_max_chars: int = field(default_factory=lambda: env_int("RAG_FULL_DOC_MAX_CHARS", 6000, 0, 1_000_000))
+    context_max_chars: int = field(default_factory=lambda: env_int("RAG_CONTEXT_MAX_CHARS", 12000, 2000, 1_000_000))
+    # контекст второй попытки, если первая генерация не удалась
+    fallback_context_chars: int = field(default_factory=lambda: env_int("RAG_FALLBACK_CONTEXT_CHARS", 5000, 1000, 100_000))
+    rerank: bool = field(default_factory=lambda: env_bool("RAG_RERANK", False))
+    rerank_top_n: int = field(default_factory=lambda: env_int("RAG_RERANK_TOP_N", 6, 1, 50))
+    # Передаётся как reasoning_effort (low/medium/high/...); пусто — параметр не отправляется.
+    # Если прокси отвечает на него 400, клиент повторяет запрос без него и больше не шлёт.
+    reasoning_effort: str = field(default_factory=lambda: env("RAG_REASONING_EFFORT"))
+
+    # --- надёжность ---
+    time_budget_sec: int = field(default_factory=lambda: env_int("RAG_TIME_BUDGET_SEC", 17 * 60, 30, 3600))
+    request_timeout: float = field(default_factory=lambda: env_float("RAG_REQUEST_TIMEOUT", 120.0, 1.0, 900.0))
+    max_retries: int = field(default_factory=lambda: env_int("RAG_MAX_RETRIES", 4, 0, 10))
+
+    def summary(self) -> str:
+        """Для лога: только несекретные параметры."""
+        return (
+            f"model={self.model} emb={self.emb_model if self.use_embeddings else 'off'} "
+            f"rerank={self.reranker_model if self.rerank else 'off'} top_k={self.top_k} "
+            f"context={self.context_mode}/{self.full_doc_max_chars}/{self.context_max_chars} "
+            f"workers={self.max_workers} temp={self.temperature} max_tokens={self.max_tokens} "
+            f"reasoning_effort={self.reasoning_effort or 'default'}"
+        )

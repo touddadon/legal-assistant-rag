@@ -1,0 +1,154 @@
+import zipfile
+
+from legal_rag.chunking import chunk_documents
+from legal_rag.config import Settings
+from legal_rag.kb import KBDocument
+from legal_rag.pipeline import RAGPipeline, clean_answer
+from legal_rag.prompting import FALLBACK_ANSWER, build_context
+from legal_rag.retrieval import HybridRetriever
+from legal_rag.llm import LLMError
+
+SMALL = KBDocument(0, "a.txt", "документы / Договор аренды", "ДОГОВОР АРЕНДЫ № А-1\n1. Плата\n1.1. Арендная плата 450 000 рублей.\n2. Доступ\n2.1. Доступ круглосуточно.")
+BIG_TEXT = "Источник: НК РФ ст. 284\n" + "\n".join(f"{i}. " + ("налог прибыль ставка " * 40) for i in range(1, 40)) + "\n40. Ставка по прибыли составляет 25 процентов."
+BIG = KBDocument(1, "b.txt", "законы / НК ст284", BIG_TEXT)
+DOCS = [SMALL, BIG]
+
+
+class FakeClient:
+    def __init__(self, answer="**Ответ:** 450 000 рублей (п. 1.1).", fail_chat=False):
+        self.answer = answer
+        self.fail_chat = fail_chat
+        self.messages = None
+
+    def embed(self, texts, model):
+        raise LLMError("нет эмбеддера")
+
+    def rerank(self, query, documents, model, top_n):
+        return list(reversed([(i, 1.0) for i in range(len(documents))]))[:top_n]
+
+    def chat(self, messages, model, temperature, max_tokens):
+        if self.fail_chat:
+            raise LLMError("down")
+        self.messages = messages
+        return self.answer
+
+
+def retriever():
+    return HybridRetriever(chunk_documents(DOCS), DOCS)
+
+
+def test_docs_mode_gives_small_doc_whole_and_big_doc_in_fragments():
+    r = retriever()
+    hits = r.search("арендная плата ставка прибыли 25 процентов", 8)
+    context = build_context(hits, r.docs, mode="docs", full_doc_max_chars=2000)
+    assert SMALL.text in context  # маленький документ целиком
+    assert "25 процентов" in context and BIG.text not in context  # большой — фрагментами
+    assert "Источник: НК РФ ст. 284" in context  # шапка большого документа
+
+
+def test_chunks_mode_never_includes_whole_small_doc():
+    r = retriever()
+    hits = r.search("арендная плата", 1)
+    context = build_context(hits, r.docs, mode="chunks")
+    assert "1.1. Арендная плата" in context and "Доступ круглосуточно" not in context
+
+
+def test_context_respects_budget():
+    r = retriever()
+    hits = r.search("налог прибыль ставка", 20)
+    assert len(build_context(hits, r.docs, mode="chunks", max_chars=3000)) <= 3100
+
+
+def test_clean_answer_single_line_without_markdown():
+    assert clean_answer("**Да.**\n- пункт 1\n# Итог") == "Да. пункт 1 Итог"
+    assert len(clean_answer("слово " * 5000)) <= 10_000
+    assert clean_answer("   ") == FALLBACK_ANSWER
+
+
+def make_kb(tmp_path):
+    path = tmp_path / "kb.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("документы__Договор аренды.txt", SMALL.text)
+    return path
+
+
+def test_pipeline_end_to_end_without_embeddings(tmp_path, monkeypatch):
+    monkeypatch.setenv("RAG_RERANK", "1")
+    client = FakeClient()
+    pipeline = RAGPipeline(Settings(), client)
+    pipeline.build(make_kb(tmp_path))
+    assert pipeline.answer("Какая арендная плата?") == "Ответ: 450 000 рублей (п. 1.1)."
+    user_message = client.messages[1]["content"]
+    assert "Арендная плата 450 000" in user_message and "Какая арендная плата?" in user_message
+
+
+def test_pipeline_returns_fallback_when_nothing_found(tmp_path):
+    pipeline = RAGPipeline(Settings(), FakeClient())
+    pipeline.build(make_kb(tmp_path))
+    assert pipeline.answer("пособие беременности") == FALLBACK_ANSWER
+
+
+class FlakyClient(FakeClient):
+    """Падает на первых `failures` запросах генерации."""
+
+    def __init__(self, failures):
+        super().__init__(answer="Плата 450 000 рублей (п. 1.1).")
+        self.failures = failures
+        self.calls = []
+
+    def chat(self, messages, model, temperature, max_tokens):
+        self.calls.append((len(messages[1]["content"]), max_tokens))
+        if len(self.calls) <= self.failures:
+            raise LLMError("HTTP 400: context too long", status=400)
+        return self.answer
+
+
+def test_second_attempt_uses_smaller_context_and_more_tokens(tmp_path, monkeypatch):
+    monkeypatch.setenv("MAX_TOKENS", "512")
+    monkeypatch.setenv("RAG_FALLBACK_CONTEXT_CHARS", "1500")
+    kb = tmp_path / "kb.zip"
+    with zipfile.ZipFile(kb, "w") as archive:
+        archive.writestr("законы__НК.txt", BIG_TEXT)
+    client = FlakyClient(failures=1)
+    pipeline = RAGPipeline(Settings(), client)
+    pipeline.build(kb)
+    assert pipeline.answer("Какая ставка налога на прибыль?") == "Плата 450 000 рублей (п. 1.1)."
+    (first_len, first_tokens), (second_len, second_tokens) = client.calls
+    assert second_len < 3000 < first_len and first_tokens == 512 and second_tokens == 2048
+    assert pipeline.outcomes == {"small": 1}
+
+
+def test_extractive_answer_when_generation_keeps_failing(tmp_path):
+    pipeline = RAGPipeline(Settings(), FlakyClient(failures=10))
+    pipeline.build(make_kb(tmp_path))
+    answer = pipeline.answer("Какая арендная плата?")
+    assert answer.startswith("Надёжно ответить по базе знаний не удалось")
+    assert "«Договор аренды», п. 1.1: «" in answer and "450 000" in answer
+    assert pipeline.outcomes == {"extractive": 1}
+
+
+def test_answer_without_llm_does_not_call_model(tmp_path):
+    client = FlakyClient(failures=0)
+    pipeline = RAGPipeline(Settings(), client)
+    pipeline.build(make_kb(tmp_path))
+    assert "450 000" in pipeline.answer_without_llm("Какая арендная плата?")
+    assert client.calls == []
+
+
+def test_extractive_answer_is_trimmed_on_sentence():
+    from legal_rag.prompting import extractive_answer
+
+    doc = KBDocument(0, "a.txt", "законы / ТК ст70", "Первое предложение. " * 100)
+    r = HybridRetriever(chunk_documents([doc]), [doc])
+    answer = extractive_answer("первое предложение", r.search("первое предложение", 1), r.docs, max_chars=200)
+    assert "«ТК ст70»: «Первое предложение." in answer and answer.endswith("…»")
+    assert len(answer) < 400
+
+
+def test_extractive_answer_refuses_when_fragment_is_unrelated():
+    from legal_rag.prompting import extractive_answer
+
+    r = HybridRetriever(chunk_documents([SMALL]), [SMALL])
+    hits = r.search("арендная плата", 1)
+    question = "Какой размер пособия по беременности и родам положен сотруднице, если плата"
+    assert extractive_answer(question, hits, r.docs) == FALLBACK_ANSWER

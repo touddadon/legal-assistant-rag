@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass
-from pathlib import Path
 
 import numpy as np
 from sqlalchemy.orm import Session
@@ -54,13 +52,6 @@ class HybridRetriever:
         if self._faiss_index is not None and len(self._vectors):
             self._faiss_index.add(self._vectors)
         self._bm25 = BM25Okapi([tokens(c.text) for c in self._chunks]) if BM25Okapi and self._chunks else None
-        self._persist(owner)
-
-    def _persist(self, owner: str) -> None:
-        settings.index_dir.mkdir(parents=True, exist_ok=True)
-        key = re.sub(r"[^A-Za-z0-9_.-]", "_", owner)
-        np.save(settings.index_dir / f"{key}.npy", self._vectors)
-        (settings.index_dir / f"{key}.json").write_text(json.dumps([c.id for c in self._chunks]), encoding="utf-8")
 
     def search(self, query: str, top_k: int = 8, owner: str = "default", jurisdiction: str | None = None, as_of=None) -> list[SearchHit]:
         if not self._chunks:
