@@ -67,6 +67,46 @@ curl -H 'X-API-Key: change-me' -H 'Content-Type: application/json' \
 
 Поддерживаются PDF, DOCX, TXT и HTML. Для сканированных PDF без текстового слоя загрузка не падает: документ помечается как требующий OCR, но usable chunks не создаются. Дубликаты определяются SHA-256. SQLite хранит метаданные и chunks, индекс пересобирается при изменениях и восстанавливается при старте.
 
+## Сабмит на платформу
+
+Автоматическую проверку проходит не сервис, а `solution.py`: он читает `DATA_DIR/questions.csv` и базу знаний
+(`kb.zip` / `knowledge-base.zip`) и пишет `./submission.csv`. Ядро — пакет `legal_rag/`:
+
+`kb.zip -> структурная нарезка -> BM25 + FAISS (bge-m3) -> RRF -> [реранкер] -> контекст -> LLM -> submission.csv`
+
+- **Нарезка** по разделам договоров, статьям и пунктам законов; мелкие пункты склеиваются до ~1200 символов.
+- **Контекст**: короткие документы (все документы компании) отдаются модели целиком, длинные статьи кодексов — найденными фрагментами.
+- **Надёжность**: ограниченные повторы на 429/5xx, бюджет 17 минут, `submission.csv` пишется сразу и обновляется по ходу,
+  в конце `solution.py` проверяет формат по регламенту.
+
+Сборка и проверка (подробный порядок — в `AGENTS.md`, раздел 4):
+
+```bash
+python scripts/build_submission.py                     # dist/submission-<commit>.zip, только из коммита
+scripts/run_submission_docker.sh dist/submission-<commit>.zip path/to/data   # прогон как на платформе
+```
+
+Локально вместо прокси платформы подойдёт любой OpenAI-совместимый сервер, например LM Studio:
+
+```bash
+LLM_BASE_URL=http://127.0.0.1:1234/v1 LLM_MODEL=qwen/qwen3.8-27b \
+EMB_MODEL=text-embedding-nomic-embed-text-v1.5 MAX_TOKENS=4096 MAX_WORKERS=1 RAG_REQUEST_TIMEOUT=600 \
+python solution.py --data-dir path/to/data --limit 5 --output /tmp/submission.csv
+```
+
+Ручки для абляций (переменные окружения, платформенные `TOP_K` и `CHUNKER` не используются):
+
+| Переменная | Назначение | По умолчанию |
+| --- | --- | --- |
+| `RAG_TOP_K` | сколько фрагментов брать после RRF | `8` |
+| `RAG_USE_EMBEDDINGS` | плотный поиск через `EMB_MODEL`; `0` — только BM25 | `1` |
+| `RAG_CONTEXT_MODE` | `docs` — короткие документы целиком; `chunks` — только фрагменты | `docs` |
+| `RAG_FULL_DOC_MAX_CHARS` | порог «короткого» документа для режима `docs` | `15000` |
+| `RAG_CONTEXT_MAX_CHARS` | общий бюджет контекста в символах | `40000` |
+| `RAG_RERANK`, `RAG_RERANK_TOP_N` | реранкер `RERANKER_MODEL` после RRF | `0`, `6` |
+| `RAG_TIME_BUDGET_SEC` | после этого времени новые вопросы получают заглушку | `1020` |
+| `RAG_REQUEST_TIMEOUT`, `RAG_MAX_RETRIES` | тайм-аут и число повторов одного запроса | `60`, `3` |
+
 ## Тесты
 
 ```bash
