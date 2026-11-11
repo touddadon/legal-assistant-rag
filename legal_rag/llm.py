@@ -43,6 +43,10 @@ class LLMClient:
         self.max_retries = max_retries
         self.deadline = deadline  # time.monotonic(), после которого новые попытки не делаем
         self.http = httpx.Client(timeout=timeout)
+        # Доп. параметры генерации (например, reasoning_effort). Если прокси их не понимает
+        # и отвечает 400, отключаем их для всех следующих запросов.
+        self.chat_extra: dict = {}
+        self.chat_extra_rejected = False
 
     def close(self) -> None:
         self.http.close()
@@ -81,7 +85,17 @@ class LLMClient:
 
     def chat(self, messages: list[dict], model: str, temperature: float = 0.0, max_tokens: int = 1024) -> str:
         payload = {"model": model, "messages": messages, "temperature": temperature, "max_tokens": max_tokens}
-        result = self._post("/chat/completions", "chat", payload)
+        if self.chat_extra and not self.chat_extra_rejected:
+            try:
+                result = self._post("/chat/completions", "chat", {**payload, **self.chat_extra})
+            except LLMError as exc:
+                if exc.status != 400:
+                    raise
+                self.chat_extra_rejected = True
+                print(f"Прокси не принял {sorted(self.chat_extra)} ({exc}); дальше без них", file=sys.stderr)
+                result = self._post("/chat/completions", "chat", payload)
+        else:
+            result = self._post("/chat/completions", "chat", payload)
         try:
             choice = result["choices"][0]
             content = choice["message"].get("content") or ""

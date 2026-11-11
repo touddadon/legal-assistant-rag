@@ -67,6 +67,8 @@ def main() -> int:
         embed_key=settings.embed_key,
         rerank_key=settings.rerank_key,
     )
+    if settings.reasoning_effort:
+        client.chat_extra = {"reasoning_effort": settings.reasoning_effort}
     pipeline = RAGPipeline(settings, client)
     pipeline.build(find_input(settings.data_dir, *KB_NAMES))
     print(f"Вопросов: {len(questions)}; индекс готов за {time.monotonic() - started:.0f} c", flush=True)

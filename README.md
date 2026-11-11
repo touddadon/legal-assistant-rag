@@ -104,6 +104,7 @@ python solution.py --data-dir path/to/data --sample 4 --output /tmp/submission.c
 | `RAG_FULL_DOC_MAX_CHARS` | порог «короткого» документа для режима `docs` | `15000` |
 | `RAG_CONTEXT_MAX_CHARS` | общий бюджет контекста в символах | `40000` |
 | `RAG_RERANK`, `RAG_RERANK_TOP_N` | реранкер `RERANKER_MODEL` после RRF | `0`, `6` |
+| `RAG_REASONING_EFFORT` | `reasoning_effort` для модели (`low`, `medium`, ...); при 400 от прокси отключается | пусто, не отправляется |
 | `RAG_TIME_BUDGET_SEC` | после этого времени новые вопросы получают заглушку | `1020` |
 | `RAG_REQUEST_TIMEOUT`, `RAG_MAX_RETRIES` | тайм-аут и число повторов одного запроса | `120`, `4` |
 

@@ -63,6 +63,9 @@ class Settings:
     context_max_chars: int = field(default_factory=lambda: env_int("RAG_CONTEXT_MAX_CHARS", 40000, 2000, 1_000_000))
     rerank: bool = field(default_factory=lambda: env_bool("RAG_RERANK", False))
     rerank_top_n: int = field(default_factory=lambda: env_int("RAG_RERANK_TOP_N", 6, 1, 50))
+    # Передаётся как reasoning_effort (low/medium/high/...); пусто — параметр не отправляется.
+    # Если прокси отвечает на него 400, клиент повторяет запрос без него и больше не шлёт.
+    reasoning_effort: str = field(default_factory=lambda: env("RAG_REASONING_EFFORT"))
 
     # --- надёжность ---
     time_budget_sec: int = field(default_factory=lambda: env_int("RAG_TIME_BUDGET_SEC", 17 * 60, 30, 3600))
@@ -75,5 +78,6 @@ class Settings:
             f"model={self.model} emb={self.emb_model if self.use_embeddings else 'off'} "
             f"rerank={self.reranker_model if self.rerank else 'off'} top_k={self.top_k} "
             f"context={self.context_mode}/{self.full_doc_max_chars}/{self.context_max_chars} "
-            f"workers={self.max_workers} temp={self.temperature} max_tokens={self.max_tokens}"
+            f"workers={self.max_workers} temp={self.temperature} max_tokens={self.max_tokens} "
+            f"reasoning_effort={self.reasoning_effort or 'default'}"
         )

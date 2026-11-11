@@ -113,3 +113,20 @@ def test_empty_answer_cut_by_max_tokens_is_marked_truncated():
     with pytest.raises(LLMError) as info:
         make_client(handler).chat([], "m")
     assert info.value.truncated
+
+
+def test_rejected_extra_params_are_dropped_once():
+    seen = []
+
+    def handler(request):
+        body = request.read().decode()
+        seen.append("reasoning_effort" in body)
+        if "reasoning_effort" in body:
+            return httpx.Response(400, text="unsupported parameter: reasoning_effort")
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    client = make_client(handler)
+    client.chat_extra = {"reasoning_effort": "low"}
+    assert client.chat([], "m") == "ok"
+    assert client.chat([], "m") == "ok"
+    assert seen == [True, False, False]
