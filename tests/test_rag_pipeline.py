@@ -152,3 +152,19 @@ def test_extractive_answer_refuses_when_fragment_is_unrelated():
     hits = r.search("арендная плата", 1)
     question = "Какой размер пособия по беременности и родам положен сотруднице, если плата"
     assert extractive_answer(question, hits, r.docs) == FALLBACK_ANSWER
+
+
+def test_context_headers_use_metadata_label():
+    regs = [
+        KBDocument(0, "документы компании__Регламент ред 2023 (утратил силу).txt", "документы компании / Регламент ред 2023",
+                   "РЕДАКЦИЯ УТРАТИЛА СИЛУ с 01.03.2025.\nРЕГЛАМЕНТ СОГЛАСОВАНИЯ ДОГОВОРОВ\nРедакция от 10.01.2023\n1. Срок согласования 5 дней."),
+        KBDocument(1, "документы компании__Регламент ред 2025.txt", "документы компании / Регламент ред 2025",
+                   "РЕГЛАМЕНТ СОГЛАСОВАНИЯ ДОГОВОРОВ\nРедакция от 01.03.2025. Действует с 01.03.2025.\n1. Срок согласования 3 дня."),
+    ]
+    r = HybridRetriever(chunk_documents(regs), regs)
+    hits = r.search("срок согласования", 8)
+    context = build_context(hits, r.docs)
+    assert "Регламент согласования договоров, ред. от 10.01.2023; УТРАТИЛ СИЛУ с 01.03.2025 ===" in context
+    assert "Регламент согласования договоров, ред. от 01.03.2025; действует с 01.03.2025 ===" in context
+    plain = build_context(hits, r.docs, meta_headers=False)
+    assert "=== Документ 1: документы компании / Регламент ред" in plain and "УТРАТИЛ СИЛУ с" not in plain.split("\n")[0]

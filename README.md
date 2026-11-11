@@ -105,6 +105,7 @@ python solution.py --data-dir path/to/data --sample 4 --output /tmp/submission.c
 | `RAG_CONTEXT_MODE` | `docs` — короткие документы целиком; `chunks` — только фрагменты | `docs` |
 | `RAG_FULL_DOC_MAX_CHARS` | порог «короткого» документа для режима `docs` | `6000` |
 | `RAG_CONTEXT_MAX_CHARS` | общий бюджет контекста в символах | `12000` |
+| `RAG_META_HEADERS` | в заголовке блока контекста — подпись из метаданных (вид, №, дата, стороны, статус редакции) вместо имени файла | `1` |
 | `RAG_FALLBACK_CONTEXT_CHARS` | контекст второй попытки, если первая генерация не удалась | `5000` |
 | `RAG_RERANK`, `RAG_RERANK_TOP_N` | реранкер `RERANKER_MODEL` после RRF | `0`, `6` |
 | `RAG_REASONING_EFFORT` | `reasoning_effort` для модели (`low`, `medium`, ...); при 400 от прокси отключается | пусто, не отправляется |

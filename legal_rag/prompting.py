@@ -35,17 +35,24 @@ def _doc_preamble(doc: KBDocument, limit: int = 400) -> str:
     return "\n".join(lines)[:limit]
 
 
+def doc_header(doc: KBDocument, meta_headers: bool = True) -> str:
+    return doc.meta.label if meta_headers else doc.title
+
+
 def build_context(
     hits: list[Hit],
     docs: dict[int, KBDocument],
     mode: str = "docs",
     full_doc_max_chars: int = 6000,
     max_chars: int = 12000,
+    meta_headers: bool = True,
 ) -> str:
     """Группирует найденные фрагменты по документам в порядке релевантности.
 
     mode=docs: короткий документ (<= full_doc_max_chars) отдаётся целиком, длинный — фрагментами.
     mode=chunks: всегда только найденные фрагменты (+ шапка документа).
+    meta_headers: в заголовке блока — подпись из метаданных (вид, номер, дата, стороны, статус
+    редакции) вместо имени файла.
     """
     order: list[int] = []
     by_doc: dict[int, list[Chunk]] = {}
@@ -73,7 +80,7 @@ def build_context(
                 parts.append(chunk.text)
                 previous = chunk.ordinal
             body = "\n".join(parts)
-        block = f"=== Документ {number}: {doc.title} ===\n{body}"
+        block = f"=== Документ {number}: {doc_header(doc, meta_headers)} ===\n{body}"
         if used + len(block) > max_chars:
             remaining = max_chars - used
             if remaining < 1000:

@@ -70,7 +70,9 @@ class RAGPipeline:
     def context(self, hits: list[Hit]) -> str:
         assert self.retriever is not None
         s = self.settings
-        return build_context(hits, self.retriever.docs, s.context_mode, s.full_doc_max_chars, s.context_max_chars)
+        return build_context(
+            hits, self.retriever.docs, s.context_mode, s.full_doc_max_chars, s.context_max_chars, s.meta_headers
+        )
 
     def answer(self, question: str) -> str:
         """Цепочка: полный контекст -> короткий контекст с запасом токенов -> цитата без модели."""
@@ -83,7 +85,11 @@ class RAGPipeline:
         attempts = [
             ("full", self.context(hits), s.max_tokens),
             # меньше входных токенов (лимиты/тайм-ауты прокси) и больше выходных (рассуждения модели)
-            ("small", build_context(hits[:4], self.retriever.docs, "chunks", 0, s.fallback_context_chars), max(2 * s.max_tokens, 2048)),
+            (
+                "small",
+                build_context(hits[:4], self.retriever.docs, "chunks", 0, s.fallback_context_chars, s.meta_headers),
+                max(2 * s.max_tokens, 2048),
+            ),
         ]
         for name, context, max_tokens in attempts:
             try:
