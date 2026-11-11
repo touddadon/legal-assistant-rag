@@ -1,0 +1,28 @@
+# Секреты
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Данные и артефакты (см. AGENTS.md, раздел 6)
+data/
+*.db
+*.sqlite
+*.sqlite3
+knowledge-base.zip
+questions.csv
+submission.csv
+*.zip
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
