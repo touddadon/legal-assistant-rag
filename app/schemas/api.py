@@ -1,0 +1,72 @@
+from __future__ import annotations
+
+from datetime import date
+from typing import Any
+from pydantic import BaseModel, Field
+
+
+class SearchRequest(BaseModel):
+    query: str = Field(min_length=2, max_length=2000)
+    top_k: int = Field(default=8, ge=1, le=50)
+    jurisdiction: str | None = None
+    as_of: date | None = None
+
+
+class Citation(BaseModel):
+    document_id: str
+    version: str
+    chunk_id: str
+    title: str
+    page: int | None = None
+    article: str | None = None
+    paragraph: str | None = None
+    exact_quote: str
+    source_reference: str | None = None
+
+
+class SearchResult(BaseModel):
+    chunk_id: str
+    document_id: str
+    title: str
+    text: str
+    score: float
+    page: int | None = None
+    article: str | None = None
+    version: str
+
+
+class SearchResponse(BaseModel):
+    results: list[SearchResult]
+    retrieval_metadata: dict[str, Any]
+
+
+class AskRequest(BaseModel):
+    question: str = Field(min_length=3, max_length=4000)
+    top_k: int = Field(default=8, ge=1, le=30)
+    jurisdiction: str | None = None
+    as_of: date | None = None
+
+
+class AskResponse(BaseModel):
+    question: str
+    status: str
+    answer: str
+    claims: list[str]
+    citations: list[Citation]
+    missing_information: list[str]
+    limitations: list[str]
+    retrieval_metadata: dict[str, Any]
+    request_id: str
+
+
+class DocumentResponse(BaseModel):
+    id: str
+    title: str
+    filename: str
+    version: str
+    jurisdiction: str | None
+    effective_from: date | None
+    effective_to: date | None
+    owner: str
+    scanned: bool = False
+    chunks: int = 0

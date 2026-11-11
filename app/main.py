@@ -1,0 +1,35 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from app.api import routes
+from app.core.config import settings
+from app.rag.service import RAGService
+from app.retrieval.hybrid import HybridRetriever
+from app.storage.db import init_db, session_scope
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()
+    retriever = HybridRetriever()
+    with session_scope() as session:
+        retriever.rebuild(session)
+    routes.service = RAGService(retriever)
+    yield
+
+
+app = FastAPI(title=settings.app_name, version="0.1.0", description="Evidence-grounded legal RAG assistant")
+app.include_router(routes.router)
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+@app.get("/ready")
+def ready():
+    return {"status": "ready" if routes.service else "starting"}
