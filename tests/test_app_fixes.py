@@ -32,3 +32,16 @@ def test_one_common_word_out_of_many_is_insufficient():
     question = "Какой размер пособия по беременности и родам положен сотруднице?"
     decision = EvidenceSufficiencyGate().evaluate(question, [hit("Размер арендной платы составляет 450 000 рублей.")])
     assert decision.status == EvidenceStatus.INSUFFICIENT_EVIDENCE
+
+
+def test_article_is_inherited_by_following_paragraphs():
+    from app.chunking.legal import legal_chunks
+    from app.ingestion.parsers import ParsedBlock
+
+    chunks = legal_chunks([
+        ParsedBlock("Статья 70. Испытание при приеме на работу"),
+        ParsedBlock("Пункт 2. Срок испытания не может превышать трех месяцев."),
+        ParsedBlock("Для главных бухгалтеров — шести месяцев."),
+        ParsedBlock("Статья 71. Результат испытания"),
+    ])
+    assert [(c.article, c.paragraph) for c in chunks] == [("70", None), ("70", "2"), ("70", "2"), ("71", None)]
