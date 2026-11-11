@@ -66,8 +66,8 @@ class Settings:
 
     # --- надёжность ---
     time_budget_sec: int = field(default_factory=lambda: env_int("RAG_TIME_BUDGET_SEC", 17 * 60, 30, 3600))
-    request_timeout: float = field(default_factory=lambda: env_float("RAG_REQUEST_TIMEOUT", 60.0, 1.0, 600.0))
-    max_retries: int = field(default_factory=lambda: env_int("RAG_MAX_RETRIES", 3, 0, 10))
+    request_timeout: float = field(default_factory=lambda: env_float("RAG_REQUEST_TIMEOUT", 120.0, 1.0, 900.0))
+    max_retries: int = field(default_factory=lambda: env_int("RAG_MAX_RETRIES", 4, 0, 10))
 
     def summary(self) -> str:
         """Для лога: только несекретные параметры."""

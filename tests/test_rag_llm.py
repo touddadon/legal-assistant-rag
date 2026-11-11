@@ -97,3 +97,19 @@ def test_settings_env_aliases(monkeypatch):
     assert settings.base_url == "http://x/v1"
     assert settings.max_workers == 4
     assert "secret" not in settings.summary()
+
+
+def test_client_error_message_has_body_and_status():
+    client = make_client(lambda r: httpx.Response(400, text="context length exceeded"))
+    with pytest.raises(LLMError) as info:
+        client.chat([], "m")
+    assert info.value.status == 400 and "context length exceeded" in str(info.value)
+
+
+def test_empty_answer_cut_by_max_tokens_is_marked_truncated():
+    def handler(request):
+        return httpx.Response(200, json={"choices": [{"message": {"content": "<think>долго думаю"}, "finish_reason": "length"}]})
+
+    with pytest.raises(LLMError) as info:
+        make_client(handler).chat([], "m")
+    assert info.value.truncated

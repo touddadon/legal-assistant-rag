@@ -19,7 +19,10 @@ THINK_RE = re.compile(r"<think>.*?</think>", re.S)
 
 
 class LLMError(RuntimeError):
-    pass
+    def __init__(self, message: str, status: int | None = None, truncated: bool = False) -> None:
+        super().__init__(message)
+        self.status = status
+        self.truncated = truncated  # модель упёрлась в max_tokens (например, ушла в рассуждения)
 
 
 class LLMClient:
@@ -60,10 +63,15 @@ class LLMClient:
                 last_error = exc
                 status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
                 if status is not None and status not in RETRY_STATUS:
-                    raise LLMError(f"{path}: HTTP {status}") from exc
+                    body = exc.response.text[:300].replace("\n", " ")
+                    raise LLMError(f"{path}: HTTP {status}: {body}", status=status) from exc
                 if attempt == self.max_retries:
                     break
-                delay = min(30.0, 2**attempt) + random.uniform(0, 0.5)
+                # 429 от общего прокси на хакатоне — ждём дольше, но не дольше дедлайна
+                base = 4.0 if status == 429 else 1.0
+                delay = min(20.0, base * 2**attempt) + random.uniform(0, 1.0)
+                if self.deadline is not None:
+                    delay = min(delay, max(0.0, self.deadline - time.monotonic()))
                 retry_after = exc.response.headers.get("retry-after") if status else None
                 if retry_after and retry_after.replace(".", "", 1).isdigit():
                     delay = min(30.0, float(retry_after))
@@ -75,12 +83,17 @@ class LLMClient:
         payload = {"model": model, "messages": messages, "temperature": temperature, "max_tokens": max_tokens}
         result = self._post("/chat/completions", "chat", payload)
         try:
-            content = result["choices"][0]["message"].get("content") or ""
+            choice = result["choices"][0]
+            content = choice["message"].get("content") or ""
         except (KeyError, IndexError, TypeError) as exc:
             raise LLMError("chat: неожиданный формат ответа") from exc
-        content = THINK_RE.sub("", content).strip()
+        truncated = choice.get("finish_reason") == "length"
+        content = THINK_RE.sub("", content)
+        if "<think>" in content:  # рассуждение не закрыто — ответа нет
+            content = ""
+        content = content.strip()
         if not content:
-            raise LLMError("chat: модель вернула пустой ответ")
+            raise LLMError(f"chat: пустой ответ (finish_reason={choice.get('finish_reason')})", truncated=truncated)
         return content
 
     def embed(self, texts: list[str], model: str) -> np.ndarray:
