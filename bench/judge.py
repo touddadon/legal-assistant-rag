@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import asdict, dataclass, field
+from datetime import date
 
 from legal_rag.kb import KBDocument
 
@@ -25,16 +26,21 @@ VERDICTS = ("A>>B", "A>B", "A=B", "B>A", "B>>A")
 B_SCORE = {"A>>B": 0.0, "A>B": 0.25, "A=B": 0.5, "B>A": 0.75, "B>>A": 1.0}
 
 # Документы не длиннее FULL_DOC_CHARS судья видит всегда и целиком: иначе верная ссылка ответа на статью,
-# которой нет в sources вопроса, выглядит для него выдумкой. Длиннее (большие статьи НК) — только если
-# это источник вопроса, и то окнами вокруг excerpts.
+# которой нет в sources вопроса, выглядит для него выдумкой. Длиннее (большие статьи НК, ~80–95 тыс. символов):
+# источник вопроса — целиком, остальные — оглавлением пунктов. Раньше источник показывался окнами вокруг
+# excerpts, и судья считал выдумкой верные факты из других пунктов той же статьи.
 FULL_DOC_CHARS = 40_000
-EXCERPT_WINDOW = 2_500
+OUTLINE_LINE_CHARS = 300
+_POINT_RE = re.compile(r"^\d+(?:\.\d+)*\. ")
 
 SYSTEM_PROMPT = """Ты — эксперт-юрист и беспристрастный судья. Ты сравниваешь два ответа юридического ассистента на один вопрос сотрудника компании.
 
 Ассистент обязан опираться только на базу знаний компании: договоры, внутренние документы и статьи законов из перечня, который тебе дан. Использовать знания из памяти для юридических утверждений ему запрещено. Порядок ответов (A или B) и их длина сами по себе не должны влиять на оценку."""
 
-USER_TEMPLATE = """## Перечень документов базы знаний
+USER_TEMPLATE = """## Дата
+Сегодня {today}. Ассистент знает эту дату из своих инструкций: вывод, привязанный к ней (например, какая редакция действует сейчас или продлён ли договор на сегодня), — не выдумка, если он следует из текстов документов.
+
+## Перечень документов базы знаний
 {titles}
 
 ## Тексты документов, относящихся к вопросу
@@ -147,49 +153,44 @@ def parse_judgement(text: str) -> dict:
     }
 
 
-def _windows(text: str, needles: list[str], window: int = EXCERPT_WINDOW) -> str:
-    spans: list[tuple[int, int]] = []
-    for needle in needles:
-        pos = text.find(needle)
-        if pos >= 0:
-            spans.append((max(0, pos - window // 5), min(len(text), pos + window)))
-    if not spans:
-        return text[:window] + "\n[…]"
-    spans.sort()
-    merged = [spans[0]]
-    for start, end in spans[1:]:
-        if start <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
-        else:
-            merged.append((start, end))
-    return "\n[…]\n".join(text[s:e] for s, e in merged)
+def outline(text: str, line_chars: int = OUTLINE_LINE_CHARS) -> str:
+    """Начала нумерованных пунктов большой статьи: судья видит её структуру, не читая весь текст."""
+    lines = [line[:line_chars] for line in text.splitlines() if _POINT_RE.match(line)]
+    return "[полный текст не показан, только начала пунктов]\n" + "\n".join(lines)
 
 
 def build_reference(case: Case, docs: list[KBDocument]) -> tuple[str, str]:
-    """(перечень документов, тексты для судьи): все документы обычного размера + большие источники вопроса."""
+    """(перечень документов, тексты для судьи): документы обычного размера и источники вопроса — целиком,
+    остальные большие статьи — оглавлением пунктов."""
     titles = "\n".join(f"- {d.title}" for d in docs)
-    picked = [d for d in docs if len(d.text) <= FULL_DOC_CHARS or any(s in d.name for s in case.sources)]
     blocks = []
-    for doc in picked:
-        body = doc.text if len(doc.text) <= FULL_DOC_CHARS else _windows(doc.text, case.excerpts)
-        blocks.append(f"=== {doc.title} ===\n{body}")
+    for doc in docs:
+        full = len(doc.text) <= FULL_DOC_CHARS or any(s in doc.name for s in case.sources)
+        blocks.append(f"=== {doc.title} ===\n{doc.text if full else outline(doc.text)}")
     return titles, "\n\n".join(blocks)
 
 
-def build_messages(case: Case, titles: str, reference: str, answer_a: str, answer_b: str) -> list[dict]:
+def build_messages(case: Case, titles: str, reference: str, answer_a: str, answer_b: str, today: date | None = None) -> list[dict]:
+    today = today or date.today()
     user = USER_TEMPLATE.format(
-        titles=titles, reference=reference, question=case.question, golden=case.golden, answer_a=answer_a, answer_b=answer_b
+        today=today.strftime("%d.%m.%Y"), titles=titles, reference=reference, question=case.question, golden=case.golden,
+        answer_a=answer_a, answer_b=answer_b,
     )
     return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
 
 
-def judge_case(chat, case: Case, answer: str, baseline: str, docs: list[KBDocument], attempts: int = 2) -> CaseResult:
-    """chat(messages) -> str. Ошибка судьи не роняет прогон: вопрос помечается и исключается из метрик."""
+def judge_case(
+    chat, case: Case, answer: str, baseline: str, docs: list[KBDocument], attempts: int = 2, today: date | None = None
+) -> CaseResult:
+    """chat(messages) -> str. Ошибка судьи не роняет прогон: вопрос помечается и исключается из метрик.
+
+    today — дата, которую solution.py сообщал модели («Сегодня …»): судья должен её знать, иначе считает
+    выдумкой любой вывод «на сегодня»."""
     result = CaseResult(case.id, case.type, case.split, case.origin, case.question, case.golden, answer, baseline)
     titles, reference = build_reference(case, docs)
     for ours_position in ("B", "A"):  # раунд 1: A — baseline; раунд 2: A — наш ответ
         a, b = (baseline, answer) if ours_position == "B" else (answer, baseline)
-        messages = build_messages(case, titles, reference, a, b)
+        messages = build_messages(case, titles, reference, a, b, today)
         last_error = ""
         for _ in range(attempts):
             try:

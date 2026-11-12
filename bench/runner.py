@@ -20,7 +20,7 @@ import sys
 import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 from dotenv import dotenv_values
@@ -90,7 +90,9 @@ def generate(cases: list[Case], kb: Path, out: Path) -> float:
     return elapsed
 
 
-def judge_all(cases: list[Case], answers: dict[str, str], baselines: dict[str, str], kb: Path, model: str, workers: int) -> list[CaseResult]:
+def judge_all(
+    cases: list[Case], answers: dict[str, str], baselines: dict[str, str], kb: Path, model: str, workers: int, today: date
+) -> list[CaseResult]:
     settings = Settings()
     client = LLMClient(settings.base_url, settings.api_key, timeout=180.0, max_retries=3)
     client.chat_extra = {"response_format": {"type": "json_object"}}  # если прокси не примет — клиент отключит
@@ -101,7 +103,7 @@ def judge_all(cases: list[Case], answers: dict[str, str], baselines: dict[str, s
         return client.chat(messages, model, temperature=0.0, max_tokens=6000)
 
     def one(case: Case) -> CaseResult:
-        return judge_case(chat, case, answers.get(case.id, ""), baselines.get(case.id, case.golden), docs)
+        return judge_case(chat, case, answers.get(case.id, ""), baselines.get(case.id, case.golden), docs, today=today)
 
     try:
         with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -226,13 +228,14 @@ def cmd_run(args: argparse.Namespace) -> None:
         (out / "summary.json").write_text(json.dumps({"meta": meta}, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"Ответы: {out / 'answers.csv'} (судья пропущен)")
         return
-    results = judge_all(cases, read_answers(out / "answers.csv"), baselines, kb, judge_model, args.workers)
+    results = judge_all(cases, read_answers(out / "answers.csv"), baselines, kb, judge_model, args.workers, date.today())
     print_summary(args.label, write_report(out, meta, results), out)
 
 
 def cmd_judge(args: argparse.Namespace) -> None:
     source = args.run_dir
     meta = json.loads((source / "summary.json").read_text(encoding="utf-8"))["meta"]
+    answered_on = date.fromisoformat(meta["created"][:10])  # дата, которую видел solution.py при генерации ответов
     demo_dir = args.demo_dir or (Path(os.environ["BENCH_DEMO_DIR"]) if os.environ.get("BENCH_DEMO_DIR") else None)
     by_id = {c.id: c for c in load_cases(demo_dir.expanduser() if demo_dir else None, "all")}
     missing = [i for i in meta["case_ids"] if i not in by_id]
@@ -246,7 +249,7 @@ def cmd_judge(args: argparse.Namespace) -> None:
     baselines, baseline_name = baseline_answers(args.baseline)
     meta = {**meta, "label": args.label, "created": datetime.now().isoformat(timespec="seconds"), "judge_model": judge_model,
             "baseline": baseline_name, "answers_from": source.name, "generation_sec": None}
-    results = judge_all(cases, read_answers(out / "answers.csv"), baselines, kb, judge_model, args.workers)
+    results = judge_all(cases, read_answers(out / "answers.csv"), baselines, kb, judge_model, args.workers, answered_on)
     print_summary(args.label, write_report(out, meta, results), out)
 
 

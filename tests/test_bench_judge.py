@@ -1,4 +1,5 @@
 import json
+from datetime import date
 
 import pytest
 
@@ -15,8 +16,7 @@ from bench.judge import (
 )
 from legal_rag.kb import KBDocument
 
-CASE = Case(id="x1", type="answer", split="dev", question="Сколько?", golden="Пять (п. 1).", sources=["НК_ст164"],
-            excerpts=["ставке 22 процента"])
+CASE = Case(id="x1", type="answer", split="dev", question="Сколько?", golden="Пять (п. 1).", sources=["НК_ст164"])
 
 
 def judgement(verdict, fab_a=(), fab_b=()):
@@ -57,6 +57,17 @@ def test_two_rounds_with_swapped_positions():
     assert result.score == 0.625
 
 
+def test_judge_is_told_the_date_the_assistant_saw():
+    seen = []
+
+    def chat(messages):
+        seen.append(messages[1]["content"])
+        return judgement("A=B")
+
+    judge_case(chat, CASE, "НАШ", "БАЗА", docs=[], today=date(2026, 11, 12))
+    assert all("Сегодня 12.11.2026." in prompt for prompt in seen)
+
+
 def test_fabrication_in_any_round_zeroes_the_question():
     # раунд 1: наш ответ — B, выдумка у B; раунд 2: наш — A, выдумка только у baseline (B)
     replies = iter([judgement("B>>A", fab_b=["ст. 999"]), judgement("A>B", fab_b=["чужая"])])
@@ -85,20 +96,21 @@ def test_judge_error_marks_case_after_retries():
     assert result.score is None and "JudgeError" in result.error
 
 
-def test_reference_has_all_regular_docs_and_windows_only_for_sourced_big_laws():
-    big = "начало " * 10_000 + "Налогообложение производится по налоговой ставке 22 процента." + " хвост" * 10_000
+def test_reference_shows_sourced_big_law_in_full_and_others_as_outline():
+    big = "1. Ставка 0 процентов.\n" + "начало " * 10_000 + "\n3. Налогообложение по ставке 22 процента.\n" + "хвост " * 10_000
+    other = "1. Ставка 25 процентов.\n" + "огромная " * 10_000 + "\n1.3. Ставка 0 процентов для сельхозпроизводителей."
     docs = [
         KBDocument(0, "документы компании__Договор.txt", "документы компании / Договор", "Текст договора"),
         KBDocument(1, "законы__НК_ст164_действующая.txt", "законы / НК ст164", big),
         KBDocument(2, "законы__ТК_ст70_действующая.txt", "законы / ТК ст70", "Испытание"),
-        KBDocument(3, "законы__НК_ст284_действующая.txt", "законы / НК ст284", "огромная " * 10_000),
+        KBDocument(3, "законы__НК_ст284_действующая.txt", "законы / НК ст284", other),
     ]
     titles, reference = build_reference(CASE, docs)
     assert titles.count("\n") == 3
-    assert "Текст договора" in reference and "ставке 22 процента" in reference
-    assert "Испытание" in reference  # не источник вопроса, но ответ может на него сослаться
-    assert "огромная" not in reference  # большой закон не из источников вопроса
-    assert len(reference) < 5_000
+    assert "Текст договора" in reference and "Испытание" in reference  # не источник, но ответ может сослаться
+    assert big in reference  # источник вопроса — целиком, все пункты
+    assert "1. Ставка 25 процентов." in reference and "1.3. Ставка 0 процентов" in reference  # оглавление
+    assert "огромная огромная" not in reference
 
 
 def make_result(score, answer="один два", fabricated=False):
