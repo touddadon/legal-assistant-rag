@@ -72,6 +72,7 @@ def main() -> int:
     pipeline = RAGPipeline(settings, client)
     pipeline.build(find_input(settings.data_dir, *KB_NAMES))
     print(f"Вопросов: {len(questions)}; индекс готов за {time.monotonic() - started:.0f} c", flush=True)
+    pipeline.start_run(len(questions), deadline)
 
     def work(qid: str, question: str) -> tuple[str, str | None]:
         try:
@@ -108,6 +109,7 @@ def main() -> int:
         flush=True,
     )
     print(f"Как получены ответы: {dict(pipeline.outcomes)}", flush=True)
+    print(f"Планировщик, реранкер, защита: {dict(pipeline.events)}", flush=True)
     if pending:  # зависшие запросы не должны держать процесс после записи файла
         os._exit(0)
     pool.shutdown(wait=False)

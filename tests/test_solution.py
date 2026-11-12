@@ -5,8 +5,15 @@ import zipfile
 import pytest
 
 import solution
+from legal_rag.llm import LLMError
 from legal_rag.prompting import FALLBACK_ANSWER
 from legal_rag.submission import read_questions, validate_submission, write_submission
+
+
+@pytest.fixture(autouse=True)
+def no_reranker(monkeypatch):
+    """Реранкера у фейкового прокси нет; без этого проба на старте ждала бы сетевых повторов."""
+    monkeypatch.setattr(solution.LLMClient, "rerank", lambda self, *a, **k: (_ for _ in ()).throw(LLMError("нет реранкера", status=404)))
 
 
 @pytest.fixture
@@ -45,7 +52,7 @@ def test_read_questions_requires_columns(tmp_path):
 
 
 def test_solution_end_to_end_with_fake_llm(data_dir, tmp_path, monkeypatch):
-    def fake_chat(self, messages, model, temperature, max_tokens):
+    def fake_chat(self, messages, model, temperature, max_tokens, **kwargs):
         if "кавычки" in messages[1]["content"]:
             raise RuntimeError("модель упала")
         return "Арендная плата — 450 000 рублей (п. 1.1)."
@@ -63,7 +70,7 @@ def test_solution_end_to_end_with_fake_llm(data_dir, tmp_path, monkeypatch):
 
 
 def test_sample_is_reproducible(data_dir, tmp_path, monkeypatch):
-    monkeypatch.setattr(solution.LLMClient, "chat", lambda self, *a: "ok")
+    monkeypatch.setattr(solution.LLMClient, "chat", lambda self, *a, **k: "ok")
     monkeypatch.setattr(solution.LLMClient, "embed", lambda self, texts, model: (_ for _ in ()).throw(RuntimeError("no")))
     monkeypatch.setenv("LLM_BASE_URL", "http://fake/v1")
     ids = []

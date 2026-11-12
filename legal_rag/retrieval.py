@@ -1,4 +1,4 @@
-"""Гибридный поиск: BM25 + FAISS (эмбеддинги через API) + Reciprocal Rank Fusion."""
+"""Гибридный поиск: BM25 + FAISS (эмбеддинги через API) + Reciprocal Rank Fusion, в том числе по нескольким запросам."""
 
 from __future__ import annotations
 
@@ -84,35 +84,58 @@ class HybridRetriever:
         return self.vectors is not None
 
     def bm25_ranking(self, query: str) -> list[int]:
+        """Все фрагменты с ненулевым BM25 по убыванию; усечение до pool — в fuse()."""
         scores = self.bm25.get_scores(tokenize(query) or ["_"])
-        order = np.argsort(-scores, kind="stable")[: self.pool]
+        order = np.argsort(-scores, kind="stable")
         # != 0, а не > 0: в маленькой базе idf частых слов у BM25Okapi отрицательный
         return [int(i) for i in order if scores[i] != 0]
 
-    def dense_ranking(self, query: str) -> list[int]:
+    def dense_rankings(self, queries: list[str]) -> list[list[int]]:
+        """Полный порядок фрагментов по косинусу для каждого запроса; все запросы — одним вызовом эмбеддера."""
         if self.vectors is None or self.embed is None:
             return []
         try:
-            q = normalize(np.asarray(self.embed([query]), dtype="float32"))
+            q = normalize(np.asarray(self.embed(queries), dtype="float32"))
         except Exception as exc:
             print(f"Эмбеддинг запроса недоступен ({type(exc).__name__}); только BM25", file=sys.stderr)
             return []
-        k = min(self.pool, len(self.chunks))
+        if len(q) != len(queries):
+            return []
         if self.index is not None:
-            _, idx = self.index.search(q, k)
-            return [int(i) for i in idx[0] if i >= 0]
-        return [int(i) for i in np.argsort(-(self.vectors @ q[0]))[:k]]
+            _, idx = self.index.search(q, len(self.chunks))
+            return [[int(i) for i in row if i >= 0] for row in idx]
+        return [[int(i) for i in np.argsort(-(self.vectors @ vector), kind="stable")] for vector in q]
 
-    def search(self, query: str, top_k: int = 8) -> list[Hit]:
-        bm25 = self.bm25_ranking(query)
-        dense = self.dense_ranking(query)
+    def dense_ranking(self, query: str) -> list[int]:
+        rankings = self.dense_rankings([query])
+        return rankings[0] if rankings else []
+
+    def rankings(self, queries: list[str]) -> list[tuple[str, list[int]]]:
+        """Ранжирования для слияния: по одному BM25 и одному плотному на каждый запрос."""
+        result = [("bm25_rank", self.bm25_ranking(query)) for query in queries]
+        result += [("dense_rank", ranking) for ranking in self.dense_rankings(queries)]
+        return result
+
+    def fuse(self, rankings: list[tuple[str, list[int]]], top_k: int = 8, allowed: set[int] | None = None) -> list[Hit]:
+        """Reciprocal Rank Fusion. allowed — номера фрагментов, среди которых ищем (например, только нормы):
+        фильтр применяется до усечения до pool, поэтому отфильтрованные фрагменты не занимают места."""
         fused: dict[int, Hit] = {}
-        for name, ranking in (("bm25_rank", bm25), ("dense_rank", dense)):
-            for rank, idx in enumerate(ranking):
+        for name, ranking in rankings:
+            if allowed is not None:
+                ranking = [idx for idx in ranking if idx in allowed]
+            for rank, idx in enumerate(ranking[: self.pool]):
                 hit = fused.setdefault(idx, Hit(self.chunks[idx], 0.0))
                 hit.score += 1.0 / (self.rrf_k + rank + 1)
-                setattr(hit, name, rank)
+                previous = getattr(hit, name)
+                setattr(hit, name, rank if previous is None else min(previous, rank))
         return sorted(fused.values(), key=lambda h: -h.score)[:top_k]
+
+    def search_many(self, queries: list[str], top_k: int = 8, allowed: set[int] | None = None) -> list[Hit]:
+        """Multi-query: фрагмент, найденный по нескольким формулировкам, поднимается выше."""
+        return self.fuse(self.rankings(queries), top_k, allowed)
+
+    def search(self, query: str, top_k: int = 8) -> list[Hit]:
+        return self.search_many([query], top_k)
 
 
 def normalize(matrix: np.ndarray) -> np.ndarray:

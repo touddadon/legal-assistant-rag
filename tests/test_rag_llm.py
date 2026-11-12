@@ -1,3 +1,4 @@
+import json
 import time
 
 import httpx
@@ -130,3 +131,35 @@ def test_rejected_extra_params_are_dropped_once():
     assert client.chat([], "m") == "ok"
     assert client.chat([], "m") == "ok"
     assert seen == [True, False, False]
+
+
+def test_per_call_retries_and_timeout_override_client_defaults():
+    calls = []
+
+    def handler(request):
+        calls.append(request.extensions["timeout"]["read"])
+        return httpx.Response(503)
+
+    client = make_client(handler, max_retries=4, timeout=120.0)
+    with pytest.raises(LLMError):
+        client.chat([], "m", timeout=7.0, max_retries=1)
+    assert calls == [7.0, 7.0]  # одна повторная попытка вместо четырёх и свой тайм-аут
+    with pytest.raises(LLMError):
+        client.rerank("q", ["a", "b"], "r", 1, timeout=3.0, max_retries=0)
+    assert calls[2:] == [3.0]
+
+
+def test_per_call_extra_is_merged_and_dropped_when_rejected():
+    bodies = []
+
+    def handler(request):
+        body = json.loads(request.read())
+        bodies.append(body)
+        if "reasoning_effort" in body:
+            return httpx.Response(422, text="unknown field")
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    client = make_client(handler)
+    assert client.chat([], "m", extra={"reasoning_effort": "low"}) == "ok"
+    assert bodies[0]["reasoning_effort"] == "low" and "reasoning_effort" not in bodies[1]
+    assert client.chat([], "m", extra={"reasoning_effort": "low"}) == "ok" and len(bodies) == 3  # больше не отправляем

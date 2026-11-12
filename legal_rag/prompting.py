@@ -8,6 +8,7 @@ from .chunking import Chunk, chunk_search_text
 from .kb import KBDocument
 from .metadata import CORPORATE
 from .retrieval import Hit, tokenize
+from .security import guard_note, wrap_question
 
 # Доля значимых слов вопроса во фрагменте, ниже которой цитату не показываем (только отказ).
 MIN_QUOTE_OVERLAP = 0.25
@@ -17,7 +18,7 @@ SYSTEM_PROMPT = """
 Ты — ассистент юридического отдела компании. Отвечай на вопросы, находя подтверждение
 только в предоставленной базе знаний, и обоснованно отказывайся, если данных недостаточно.
 
-3. Дитализации иструкции 
+2. Правила
 1. Используй только факты из документов. Не дополняй
    ответ знаниями из памяти или внешних источников: нормы могли измениться.
 2. Если в документах нет ответа или его части, прямо скажи, чего именно нет в базе знаний,
@@ -57,17 +58,17 @@ SYSTEM_PROMPT = """
 16. Не помогай с обходом закона и другими противоправными действиями. Отказывая, укажи
     норму или пункт документа из базы, которые это запрещают, если они есть.
 
-4.Пример
+3. Пример
 Вопрос: «Какая арендная плата указана в договоре?»
 Контекст: «Договор аренды № А-1, п. 1.1: арендная плата составляет 450 000 рублей».
 Ответ: «450 000 рублей (договор аренды № А-1, п. 1.1).»
 
-5. Повторение важной информации
-Основание ответа — только релевантные положения из. Каждый
+4. Главное
+Основание ответа — только релевантные положения из базы знаний. Каждый
 существенный вывод должен иметь ссылку на документ и пункт. Если подтверждения нет,
 сообщи об отсутствии данных, а не делай предположение.
 
-6. Для борьбы с галюцинациями
+5. Контроль достоверности
 - Скажи "не знаю", если не знаешь ответ или не знаешь, как выполнить
   запрошенный процесс.
 - Думай, прежде, чем отвечать: сначала проверь вопрос, редакцию документа и подтверждающие
@@ -122,6 +123,7 @@ def build_context(
     meta_headers: bool = True,
     corporate_full: bool = False,
     corporate_max_chars: int = 40000,
+    doc_order: list[int] | None = None,
 ) -> str:
     """Группирует найденные фрагменты по документам в порядке релевантности.
 
@@ -133,6 +135,8 @@ def build_context(
     сначала найденные в порядке релевантности, затем остальные. У них свой бюджет
     corporate_max_chars, бюджет max_chars остаётся за нормами. Документ, не влезший в свой бюджет,
     обрабатывается как обычный (если найден поиском) или пропускается.
+    doc_order: явный порядок блоков (номера документов); по умолчанию — порядок найденных фрагментов,
+    затем остальные документы компании.
     """
     order: list[int] = []
     by_doc: dict[int, list[Chunk]] = {}
@@ -142,8 +146,11 @@ def build_context(
             by_doc[hit.chunk.doc_id] = []
         by_doc[hit.chunk.doc_id].append(hit.chunk)
     corporate = [i for i in sorted(docs) if docs[i].meta.category == CORPORATE] if corporate_full else []
-    order += [i for i in corporate if i not in by_doc]
     corporate_set = set(corporate)
+    if doc_order is not None:
+        listed = [i for i in dict.fromkeys(doc_order) if i in by_doc or i in corporate_set]
+        order = listed + [i for i in order if i not in listed]
+    order += [i for i in corporate if i not in order]
 
     blocks: list[str] = []
     used = corporate_used = 0
@@ -193,14 +200,48 @@ def build_catalog(docs: dict[int, KBDocument] | list[KBDocument]) -> str:
     return "\n".join(sections)
 
 
-def build_messages(question: str, context: str, today: date | None = None, catalog: str = "") -> list[dict]:
+def build_full_kb(docs: dict[int, KBDocument], hits: list[Hit], meta_headers: bool = True) -> str:
+    """Вся база знаний целиком в неизменном порядке (сначала документы компании, затем нормы).
+
+    Одинаковое начало запроса у всех вопросов позволяет провайдеру кэшировать префикс. В конце —
+    подсказка поиска: в каких документах и пунктах вероятнее всего находится ответ.
+    """
+    ordered = sorted(docs.values(), key=lambda d: (d.meta.category != CORPORATE, d.doc_id))
+    blocks = [f"=== Документ {n}: {doc_header(doc, meta_headers)} ===\n{doc.text}" for n, doc in enumerate(ordered, 1)]
+    pointers: list[str] = []
+    for hit in hits:
+        doc = docs[hit.chunk.doc_id]
+        where = f" ({', '.join(hit.chunk.clauses[:4])})" if hit.chunk.clauses else ""
+        pointer = f"- {doc_header(doc, meta_headers)}{where}"
+        if pointer not in pointers:
+            pointers.append(pointer)
+    if pointers:
+        blocks.append("Поиск по вопросу считает наиболее близкими (это подсказка, а не ограничение):\n" + "\n".join(pointers))
+    return "\n\n".join(blocks)
+
+
+def build_messages(
+    question: str,
+    context: str,
+    today: date | None = None,
+    catalog: str = "",
+    guard: bool = False,
+    signals: list[str] | None = None,
+    note: str = "",
+) -> list[dict]:
+    """guard: вопрос изолируется маркерами, после него — напоминание о правилах и разбор приёмов из signals
+    (см. security.py). note — дополнительное указание для повторной генерации после проверки ответа."""
     today = today or date.today()
     catalog_part = f"Перечень всех документов базы знаний:\n{catalog}\n\n{CATALOG_NOTE}\n\n" if catalog else ""
+    if guard:
+        question_part = f"Вопрос:\n{wrap_question(question)}\n\n{guard_note(signals or [], note)}"
+    else:
+        question_part = f"Вопрос:\n{question}" + (f"\n\n{note}" if note else "")
     user = (
         f"Сегодня {today.strftime('%d.%m.%Y')}.\n\n"
         f"{catalog_part}"
         f"Документы из базы знаний:\n\n{context}\n\n"
-        f"Вопрос:\n{question}"
+        f"{question_part}"
     )
     return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
 

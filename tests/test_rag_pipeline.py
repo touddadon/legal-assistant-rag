@@ -1,5 +1,7 @@
 import zipfile
 
+import pytest
+
 from legal_rag.chunking import chunk_documents
 from legal_rag.config import Settings
 from legal_rag.kb import KBDocument
@@ -14,6 +16,13 @@ BIG = KBDocument(1, "b.txt", "законы / НК ст284", BIG_TEXT)
 DOCS = [SMALL, BIG]
 
 
+@pytest.fixture(autouse=True)
+def only_base_pipeline(monkeypatch):
+    """Здесь проверяется базовая цепочка; планировщик, реранкер и защита — в test_rag_features.py."""
+    monkeypatch.setenv("RAG_MULTIQUERY", "0")
+    monkeypatch.setenv("RAG_RERANK", "0")
+
+
 class FakeClient:
     def __init__(self, answer="**Ответ:** 450 000 рублей (п. 1.1).", fail_chat=False):
         self.answer = answer
@@ -23,10 +32,10 @@ class FakeClient:
     def embed(self, texts, model):
         raise LLMError("нет эмбеддера")
 
-    def rerank(self, query, documents, model, top_n):
+    def rerank(self, query, documents, model, top_n, **kwargs):
         return list(reversed([(i, 1.0) for i in range(len(documents))]))[:top_n]
 
-    def chat(self, messages, model, temperature, max_tokens):
+    def chat(self, messages, model, temperature, max_tokens, **kwargs):
         if self.fail_chat:
             raise LLMError("down")
         self.messages = messages
@@ -82,10 +91,20 @@ def test_pipeline_end_to_end_without_embeddings(tmp_path, monkeypatch):
     assert "Арендная плата 450 000" in user_message and "Какая арендная плата?" in user_message
 
 
-def test_pipeline_returns_fallback_when_nothing_found(tmp_path):
+def test_pipeline_returns_fallback_when_nothing_found(tmp_path, monkeypatch):
+    monkeypatch.setenv("RAG_CORPORATE_FULL", "0")
     pipeline = RAGPipeline(Settings(), FakeClient())
     pipeline.build(make_kb(tmp_path))
     assert pipeline.answer("пособие беременности") == FALLBACK_ANSWER
+
+
+def test_question_without_hits_still_goes_to_model_when_company_docs_are_in_context(tmp_path):
+    """Документы компании в контексте всегда: модель сама скажет, чего именно нет в базе, — это лучше заглушки."""
+    client = FakeClient(answer="В базе знаний нет норм о пособии по беременности.")
+    pipeline = RAGPipeline(Settings(), client)
+    pipeline.build(make_kb(tmp_path))
+    assert pipeline.answer("пособие беременности") == "В базе знаний нет норм о пособии по беременности."
+    assert "Арендная плата 450 000" in client.messages[1]["content"]
 
 
 class FlakyClient(FakeClient):
@@ -96,7 +115,7 @@ class FlakyClient(FakeClient):
         self.failures = failures
         self.calls = []
 
-    def chat(self, messages, model, temperature, max_tokens):
+    def chat(self, messages, model, temperature, max_tokens, **kwargs):
         self.calls.append((len(messages[1]["content"]), max_tokens))
         if len(self.calls) <= self.failures:
             raise LLMError("HTTP 400: context too long", status=400)

@@ -70,8 +70,32 @@ class Settings:
     catalog: bool = field(default_factory=lambda: env_bool("RAG_CATALOG", True))
     # контекст второй попытки, если первая генерация не удалась
     fallback_context_chars: int = field(default_factory=lambda: env_int("RAG_FALLBACK_CONTEXT_CHARS", 5000, 1000, 100_000))
-    rerank: bool = field(default_factory=lambda: env_bool("RAG_RERANK", False))
-    rerank_top_n: int = field(default_factory=lambda: env_int("RAG_RERANK_TOP_N", 6, 1, 50))
+    # --- реранкер: широкий пул после RRF -> RERANKER_MODEL -> rerank_top_n лучших ---
+    rerank: bool = field(default_factory=lambda: env_bool("RAG_RERANK", True))
+    rerank_pool: int = field(default_factory=lambda: env_int("RAG_RERANK_POOL", 40, 2, 200))
+    rerank_top_n: int = field(default_factory=lambda: env_int("RAG_RERANK_TOP_N", 8, 1, 50))
+    rerank_timeout: float = field(default_factory=lambda: env_float("RAG_RERANK_TIMEOUT", 30.0, 1.0, 300.0))
+    # запасные идентификаторы, если прокси отвергает RERANKER_MODEL (на платформе — Qwen3 Reranker 8B)
+    reranker_fallbacks: str = field(
+        default_factory=lambda: env("RAG_RERANKER_FALLBACKS", default="qwen/qwen3-reranker-8b,Qwen/Qwen3-Reranker-8B")
+    )
+    # --- multi-query: планировщик (один короткий вызов модели) даёт самостоятельный вопрос и запросы ---
+    multiquery: bool = field(default_factory=lambda: env_bool("RAG_MULTIQUERY", True))
+    planner_max_tokens: int = field(default_factory=lambda: env_int("RAG_PLANNER_MAX_TOKENS", 1024, 64, 8192))
+    planner_timeout: float = field(default_factory=lambda: env_float("RAG_PLANNER_TIMEOUT", 45.0, 1.0, 300.0))
+    planner_reasoning_effort: str = field(default_factory=lambda: env("RAG_PLANNER_REASONING_EFFORT", default="low"))
+    # если все документы компании и так целиком в контексте, слоты поиска отдаются только нормам
+    law_only_search: bool = field(default_factory=lambda: env_bool("RAG_LAW_ONLY_SEARCH", True))
+    # вся база знаний целиком в каждом запросе (окно модели — 1 млн токенов); поиск только подсказывает, где смотреть
+    full_kb: bool = field(default_factory=lambda: env_bool("RAG_FULL_KB", False))
+    full_kb_max_chars: int = field(default_factory=lambda: env_int("RAG_FULL_KB_MAX_CHARS", 400_000, 1000, 5_000_000))
+    # --- защита от джейлбрейков ---
+    # строки-инструкции для ИИ вырезаются из документов базы до индексации
+    sanitize_docs: bool = field(default_factory=lambda: env_bool("RAG_SANITIZE_DOCS", True))
+    # маркеры вокруг вопроса, напоминание и разбор приёмов после него, проверка ответа (утечка промпта, язык, роль)
+    guard: bool = field(default_factory=lambda: env_bool("RAG_GUARD", True))
+    # при нехватке времени отключать необязательные шаги (планировщик, затем реранкер и повтор после проверки ответа)
+    adaptive: bool = field(default_factory=lambda: env_bool("RAG_ADAPTIVE", True))
     # Передаётся как reasoning_effort (low/medium/high/...); пусто — параметр не отправляется.
     # Если прокси отвечает на него 400, клиент повторяет запрос без него и больше не шлёт.
     reasoning_effort: str = field(default_factory=lambda: env("RAG_REASONING_EFFORT"))
@@ -85,9 +109,11 @@ class Settings:
         """Для лога: только несекретные параметры."""
         return (
             f"model={self.model} emb={self.emb_model if self.use_embeddings else 'off'} "
-            f"rerank={self.reranker_model if self.rerank else 'off'} top_k={self.top_k} "
-            f"context={self.context_mode}/{self.full_doc_max_chars}/{self.context_max_chars} "
+            f"rerank={f'{self.reranker_model}/{self.rerank_pool}->{self.rerank_top_n}' if self.rerank else 'off'} top_k={self.top_k} "
+            f"multiquery={int(self.multiquery)} law_only_search={int(self.law_only_search)} "
+            f"context={self.context_mode}/{self.full_doc_max_chars}/{self.context_max_chars} full_kb={int(self.full_kb)} "
             f"meta_headers={int(self.meta_headers)} corporate={int(self.corporate_full)}/{self.corporate_max_chars} catalog={int(self.catalog)} "
+            f"sanitize_docs={int(self.sanitize_docs)} guard={int(self.guard)} adaptive={int(self.adaptive)} "
             f"workers={self.max_workers} temp={self.temperature} max_tokens={self.max_tokens} "
             f"reasoning_effort={self.reasoning_effort or 'default'}"
         )

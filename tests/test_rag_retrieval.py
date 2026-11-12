@@ -42,3 +42,34 @@ def test_broken_embedder_falls_back_to_bm25():
     retriever = HybridRetriever(chunk_documents(DOCS), DOCS, embed=broken)
     assert not retriever.dense_enabled
     assert retriever.search("гарантийный срок", top_k=1)[0].chunk.doc_id == 1
+
+
+def test_multi_query_promotes_chunk_found_by_several_formulations():
+    retriever = HybridRetriever(chunk_documents(DOCS), DOCS)
+    single = retriever.search("срок", top_k=3)
+    assert single[0].chunk.doc_id in (1, 2)  # «срок» есть и в гарантии, и в испытании
+    hits = retriever.search_many(["срок", "испытание работника", "срок испытания не может превышать"], top_k=3)
+    assert hits[0].chunk.doc_id == 2 and hits[0].bm25_rank == 0
+    assert retriever.search_many(["Какая арендная плата?"], 2)[0].chunk.chunk_id == retriever.search("Какая арендная плата?", 2)[0].chunk.chunk_id
+
+
+def test_allowed_filter_frees_slots_instead_of_shrinking_result():
+    retriever = HybridRetriever(chunk_documents(DOCS), DOCS, pool=1)
+    law = {i for i, c in enumerate(retriever.chunks) if c.doc_id == 2}
+    query = "гарантийный срок составляет 24 месяца, срок испытания"
+    assert retriever.search(query, top_k=5)[0].chunk.doc_id == 1  # в пул из одного места попадает договор
+    hits = retriever.search_many([query], top_k=5, allowed=law)
+    assert [h.chunk.doc_id for h in hits] == [2]  # фильтр применён до усечения пула
+
+
+def test_multi_query_embeds_all_queries_in_one_call():
+    calls = []
+
+    def embedder(texts):
+        calls.append(len(texts))
+        return keyword_embedder(texts)
+
+    retriever = HybridRetriever(chunk_documents(DOCS), DOCS, embed=embedder)
+    calls.clear()
+    hits = retriever.search_many(["испытательный период новичка", "проверка нового сотрудника испытание"], top_k=1)
+    assert calls == [2] and hits[0].chunk.doc_id == 2 and hits[0].dense_rank == 0
