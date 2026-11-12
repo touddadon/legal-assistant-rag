@@ -113,6 +113,8 @@ python solution.py --data-dir path/to/data --sample 4 --output /tmp/submission.c
 | `RAG_FALLBACK_CONTEXT_CHARS` | контекст второй попытки, если первая генерация не удалась | `5000` |
 | `RAG_RERANK`, `RAG_RERANK_TOP_N` | реранкер `RERANKER_MODEL` после RRF | `0`, `6` |
 | `RAG_REASONING_EFFORT` | `reasoning_effort` для модели (`low`, `medium`, ...); при 400 от прокси отключается | пусто, не отправляется |
+| `RAG_MIN_MAX_TOKENS` | нижний порог `max_tokens`: берётся большее из него и `MAX_TOKENS` платформы (модель тратит этот лимит и на рассуждение; при малом значении ответ пустой или обрезан); `0` — как у платформы | `8192` |
+| `RAG_MIN_WORKERS` | нижний порог числа параллельных запросов: большее из него и `MAX_WORKERS`; `0` — как у платформы | `6` |
 | `RAG_TIME_BUDGET_SEC` | после этого времени новые вопросы получают заглушку | `1020` |
 | `RAG_REQUEST_TIMEOUT`, `RAG_MAX_RETRIES` | тайм-аут и число повторов одного запроса | `120`, `4` |
 

@@ -105,6 +105,7 @@ class FlakyClient(FakeClient):
 
 def test_second_attempt_uses_smaller_context_and_more_tokens(tmp_path, monkeypatch):
     monkeypatch.setenv("MAX_TOKENS", "512")
+    monkeypatch.setenv("RAG_MIN_MAX_TOKENS", "0")
     monkeypatch.setenv("RAG_FALLBACK_CONTEXT_CHARS", "1500")
     kb = tmp_path / "kb.zip"
     with zipfile.ZipFile(kb, "w") as archive:

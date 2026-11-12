@@ -95,8 +95,19 @@ def test_settings_env_aliases(monkeypatch):
     settings = Settings()
     assert settings.model == "deepseek"
     assert settings.base_url == "http://x/v1"
-    assert settings.max_workers == 4
+    assert settings.max_workers == 6  # некорректное значение -> 4, затем наш порог 6
     assert "secret" not in settings.summary()
+
+
+def test_platform_limits_are_raised_to_our_floors(monkeypatch):
+    monkeypatch.setenv("MAX_TOKENS", "512")
+    monkeypatch.setenv("MAX_WORKERS", "2")
+    settings = Settings()
+    assert (settings.max_tokens, settings.max_workers) == (8192, 6)
+    monkeypatch.setenv("MAX_WORKERS", "8")
+    monkeypatch.setenv("RAG_MIN_MAX_TOKENS", "0")
+    settings = Settings()
+    assert (settings.max_tokens, settings.max_workers) == (512, 8)
 
 
 def test_client_error_message_has_body_and_status():
