@@ -108,6 +108,8 @@ class LLMClient:
         content = content.strip()
         if not content:
             raise LLMError(f"chat: пустой ответ (finish_reason={choice.get('finish_reason')})", truncated=truncated)
+        if truncated:  # ответ оборван на полуслове — хуже, чем запасной вариант
+            raise LLMError("chat: ответ обрезан по max_tokens", truncated=True)
         return content
 
     def embed(self, texts: list[str], model: str) -> np.ndarray:

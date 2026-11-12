@@ -115,6 +115,15 @@ def test_empty_answer_cut_by_max_tokens_is_marked_truncated():
     assert info.value.truncated
 
 
+def test_answer_cut_by_max_tokens_is_an_error_not_an_answer():
+    def handler(request):
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Сверхурочная работа оплачива"}, "finish_reason": "length"}]})
+
+    with pytest.raises(LLMError) as info:
+        make_client(handler).chat([], "m")
+    assert info.value.truncated
+
+
 def test_rejected_extra_params_are_dropped_once():
     seen = []
 
