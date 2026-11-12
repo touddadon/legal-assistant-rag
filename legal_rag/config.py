@@ -68,6 +68,8 @@ class Settings:
     corporate_max_chars: int = field(default_factory=lambda: env_int("RAG_CORPORATE_MAX_CHARS", 40000, 0, 1_000_000))
     # перечень всех документов базы (подписи из метаданных) в каждом запросе
     catalog: bool = field(default_factory=lambda: env_bool("RAG_CATALOG", True))
+    # завершать ответ строкой «Источник: …» с документами и пунктами, как в эталонных ответах организаторов
+    sources_line: bool = field(default_factory=lambda: env_bool("RAG_SOURCES_LINE", True))
     # контекст второй попытки, если первая генерация не удалась
     fallback_context_chars: int = field(default_factory=lambda: env_int("RAG_FALLBACK_CONTEXT_CHARS", 5000, 1000, 100_000))
     rerank: bool = field(default_factory=lambda: env_bool("RAG_RERANK", False))
@@ -88,6 +90,7 @@ class Settings:
             f"rerank={self.reranker_model if self.rerank else 'off'} top_k={self.top_k} "
             f"context={self.context_mode}/{self.full_doc_max_chars}/{self.context_max_chars} "
             f"meta_headers={int(self.meta_headers)} corporate={int(self.corporate_full)}/{self.corporate_max_chars} catalog={int(self.catalog)} "
+            f"sources_line={int(self.sources_line)} "
             f"workers={self.max_workers} temp={self.temperature} max_tokens={self.max_tokens} "
             f"reasoning_effort={self.reasoning_effort or 'default'}"
         )

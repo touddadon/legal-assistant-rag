@@ -180,7 +180,18 @@ def build_catalog(docs: dict[int, KBDocument] | list[KBDocument]) -> str:
     return "\n".join(sections)
 
 
-def build_messages(question: str, context: str, today: date | None = None, catalog: str = "") -> list[dict]:
+SOURCES_RULE = (
+    "Завершай ответ отдельным предложением «Источник: …» (или «Источники: …», если их несколько): документ "
+    "или акт и статья, на которые опирается ответ, с пунктом или частью — например, «Источник: договор аренды "
+    "№ А-08/2024, п. 3.1.» или «Источники: ТК РФ, ст. 70; Регламент согласования договоров в редакции от "
+    "01.03.2025, п. 2.4.». Указывай только документы из приведённых выше. Если ответа в базе знаний нет и "
+    "опереться не на что, предложение с источниками не добавляй."
+)
+
+
+def build_messages(
+    question: str, context: str, today: date | None = None, catalog: str = "", sources_line: bool = False
+) -> list[dict]:
     today = today or date.today()
     catalog_part = f"Перечень всех документов базы знаний:\n{catalog}\n\n{CATALOG_NOTE}\n\n" if catalog else ""
     user = (
@@ -189,7 +200,8 @@ def build_messages(question: str, context: str, today: date | None = None, catal
         f"Документы из базы знаний:\n\n{context}\n\n"
         f"Вопрос:\n{question}"
     )
-    return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
+    system = f"{SYSTEM_PROMPT.rstrip()}\n\n{SOURCES_RULE}" if sources_line else SYSTEM_PROMPT
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
 def extractive_answer(question: str, hits: list[Hit], docs: dict[int, KBDocument], max_chars: int = 600) -> str:

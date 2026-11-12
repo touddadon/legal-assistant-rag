@@ -243,3 +243,17 @@ def test_pipeline_sends_catalog_only_when_enabled(monkeypatch, tmp_path):
         user = client.messages[1]["content"]
         assert ("Перечень всех документов базы знаний" in user) is expected
         assert ("- НК РФ, ст. 164 «Налоговые ставки»; действующая редакция" in user) is expected
+
+
+def test_pipeline_asks_for_sources_line_only_when_enabled(monkeypatch, tmp_path):
+    monkeypatch.setenv("RAG_USE_EMBEDDINGS", "0")
+    kb = tmp_path / "kb.zip"
+    with zipfile.ZipFile(kb, "w") as z:
+        z.writestr("документы компании__Договор.txt", "ДОГОВОР ПОСТАВКИ № П-17/2024\n4.1. Оплата в течение 30 дней.")
+    for flag, expected in (("1", True), ("0", False)):
+        monkeypatch.setenv("RAG_SOURCES_LINE", flag)
+        client = FakeClient()
+        pipeline = RAGPipeline(Settings(), client)
+        pipeline.build(kb)
+        pipeline.answer("Какой срок оплаты по договору П-17/2024?")
+        assert ("«Источник: …»" in client.messages[0]["content"]) is expected
