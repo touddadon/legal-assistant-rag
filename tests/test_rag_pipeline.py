@@ -4,7 +4,7 @@ from legal_rag.chunking import chunk_documents
 from legal_rag.config import Settings
 from legal_rag.kb import KBDocument
 from legal_rag.pipeline import RAGPipeline, clean_answer
-from legal_rag.prompting import FALLBACK_ANSWER, build_context
+from legal_rag.prompting import FALLBACK_ANSWER, build_catalog, build_context
 from legal_rag.retrieval import HybridRetriever
 from legal_rag.llm import LLMError
 
@@ -152,3 +152,94 @@ def test_extractive_answer_refuses_when_fragment_is_unrelated():
     hits = r.search("арендная плата", 1)
     question = "Какой размер пособия по беременности и родам положен сотруднице, если плата"
     assert extractive_answer(question, hits, r.docs) == FALLBACK_ANSWER
+
+
+def test_context_headers_use_metadata_label():
+    regs = [
+        KBDocument(0, "документы компании__Регламент ред 2023 (утратил силу).txt", "документы компании / Регламент ред 2023",
+                   "РЕДАКЦИЯ УТРАТИЛА СИЛУ с 01.03.2025.\nРЕГЛАМЕНТ СОГЛАСОВАНИЯ ДОГОВОРОВ\nРедакция от 10.01.2023\n1. Срок согласования 5 дней."),
+        KBDocument(1, "документы компании__Регламент ред 2025.txt", "документы компании / Регламент ред 2025",
+                   "РЕГЛАМЕНТ СОГЛАСОВАНИЯ ДОГОВОРОВ\nРедакция от 01.03.2025. Действует с 01.03.2025.\n1. Срок согласования 3 дня."),
+    ]
+    r = HybridRetriever(chunk_documents(regs), regs)
+    hits = r.search("срок согласования", 8)
+    context = build_context(hits, r.docs)
+    assert "Регламент согласования договоров, ред. от 10.01.2023; УТРАТИЛ СИЛУ с 01.03.2025 ===" in context
+    assert "Регламент согласования договоров, ред. от 01.03.2025; действует с 01.03.2025 ===" in context
+    plain = build_context(hits, r.docs, meta_headers=False)
+    assert "=== Документ 1: документы компании / Регламент ред" in plain and "УТРАТИЛ СИЛУ с" not in plain.split("\n")[0]
+
+
+def _corporate_kb():
+    docs = [
+        KBDocument(0, "документы компании__Договор поставки П-17.txt", "документы компании / Договор поставки",
+                   "ДОГОВОР ПОСТАВКИ № П-17/2024\n4. Оплата\n4.1. Оплата в течение 30 дней."),
+        KBDocument(1, "документы компании__Доп соглашение 1.txt", "документы компании / Доп соглашение",
+                   "ДОПОЛНИТЕЛЬНОЕ СОГЛАШЕНИЕ № 1\nк договору поставки № П-17/2024\n1. Пункт 4.1 изложить: оплата в течение 45 дней."),
+        KBDocument(2, "законы__НК_ст164_действующая.txt", "законы / НК ст164", BIG_TEXT),
+    ]
+    return HybridRetriever(chunk_documents(docs), docs)
+
+
+def test_corporate_full_adds_unretrieved_company_docs_whole():
+    r = _corporate_kb()
+    hits = [h for h in r.search("ставка прибыли 25 процентов", 8) if h.chunk.doc_id == 2]
+    assert hits  # поиск нашёл только норму
+    off = build_context(hits, r.docs, max_chars=3000)
+    assert "45 дней" not in off and "30 дней" not in off
+    on = build_context(hits, r.docs, max_chars=3000, corporate_full=True)
+    assert "4.1. Оплата в течение 30 дней." in on and "оплата в течение 45 дней" in on
+    assert on.index("НК РФ") < on.index("Договор поставки")  # найденное поиском — первым
+
+
+def test_corporate_full_has_own_budget_and_skips_what_does_not_fit():
+    r = _corporate_kb()
+    law_hits = [h for h in r.search("ставка прибыли 25 процентов", 8) if h.chunk.doc_id == 2]
+    law_only = build_context(law_hits, r.docs, mode="chunks", max_chars=3000)
+    full = build_context(law_hits, r.docs, mode="chunks", max_chars=3000, corporate_full=True)
+    # нормы не вытеснены документами компании: блок нормы тот же, что и без флага
+    assert full.startswith(law_only) and len(full) > len(law_only) + 100
+    # документ компании, не влезший в свой бюджет и не найденный поиском, пропускается целиком
+    tight = build_context(law_hits, r.docs, mode="chunks", max_chars=3000, corporate_full=True, corporate_max_chars=150)
+    assert "45 дней" not in tight and "30 дней" in tight
+
+
+def test_pipeline_passes_corporate_flag(monkeypatch):
+    monkeypatch.setenv("RAG_CORPORATE_FULL", "1")
+    monkeypatch.setenv("RAG_USE_EMBEDDINGS", "0")
+    pipeline = RAGPipeline(Settings(), FakeClient())
+    pipeline.retriever = _corporate_kb()
+    hits = [h for h in pipeline.retrieve("ставка прибыли 25 процентов") if h.chunk.doc_id == 2]
+    assert "45 дней" in pipeline.context(hits)
+    monkeypatch.setenv("RAG_CORPORATE_FULL", "0")
+    pipeline.settings = Settings()
+    assert "45 дней" not in pipeline.context(hits)
+
+
+def test_catalog_lists_every_document_grouped():
+    r = _corporate_kb()
+    catalog = build_catalog(r.docs)
+    lines = catalog.split("\n")
+    assert lines[0] == "Документы компании:" and "Нормативные акты:" in lines
+    assert "- Договор поставки № П-17/2024" in catalog
+    assert "- Дополнительное соглашение № 1; к договору поставки № П-17/2024" in catalog
+    assert lines.index("Нормативные акты:") > lines.index("- Договор поставки № П-17/2024")
+
+
+def test_pipeline_sends_catalog_only_when_enabled(monkeypatch, tmp_path):
+    monkeypatch.setenv("RAG_USE_EMBEDDINGS", "0")
+    kb = tmp_path / "kb.zip"
+    with zipfile.ZipFile(kb, "w") as z:
+        z.writestr("документы компании__Договор.txt", "ДОГОВОР ПОСТАВКИ № П-17/2024\n4.1. Оплата в течение 30 дней.")
+        z.writestr("законы__НК_ст164_действующая.txt", "Источник: Статья 164. НК РФ Налоговые ставки. Кодекс\nСтавка 20 процентов.")
+        z.writestr("законы__ТК_ст70_действующая.txt", "Источник: Статья 70. ТК РФ Испытание. Кодекс\nИспытание до трех месяцев.")
+        z.writestr("документы компании__Записка.txt", "СЛУЖЕБНАЯ ЗАПИСКА № 7\nОригиналы хранятся пять лет.")
+    for flag, expected in (("1", True), ("0", False)):
+        monkeypatch.setenv("RAG_CATALOG", flag)
+        client = FakeClient()
+        pipeline = RAGPipeline(Settings(), client)
+        pipeline.build(kb)
+        pipeline.answer("Какой срок оплаты по договору П-17/2024?")
+        user = client.messages[1]["content"]
+        assert ("Перечень всех документов базы знаний" in user) is expected
+        assert ("- НК РФ, ст. 164 «Налоговые ставки»; действующая редакция" in user) is expected

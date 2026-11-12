@@ -6,6 +6,7 @@ from datetime import date
 
 from .chunking import Chunk, chunk_search_text
 from .kb import KBDocument
+from .metadata import CORPORATE
 from .retrieval import Hit, tokenize
 
 # Доля значимых слов вопроса во фрагменте, ниже которой цитату не показываем (только отказ).
@@ -35,17 +36,44 @@ def _doc_preamble(doc: KBDocument, limit: int = 400) -> str:
     return "\n".join(lines)[:limit]
 
 
+def doc_header(doc: KBDocument, meta_headers: bool = True) -> str:
+    return doc.meta.label if meta_headers else doc.title
+
+
+def _fragments(doc: KBDocument, chunks: list[Chunk]) -> str:
+    chunks = sorted(chunks, key=lambda c: c.ordinal)
+    parts = []
+    if chunks[0].ordinal != 0:
+        parts.append(_doc_preamble(doc))
+    previous = None
+    for chunk in chunks:
+        if previous is not None and chunk.ordinal != previous + 1 or previous is None and parts:
+            parts.append("[…]")
+        parts.append(chunk.text)
+        previous = chunk.ordinal
+    return "\n".join(parts)
+
+
 def build_context(
     hits: list[Hit],
     docs: dict[int, KBDocument],
     mode: str = "docs",
     full_doc_max_chars: int = 6000,
     max_chars: int = 12000,
+    meta_headers: bool = True,
+    corporate_full: bool = False,
+    corporate_max_chars: int = 40000,
 ) -> str:
     """Группирует найденные фрагменты по документам в порядке релевантности.
 
     mode=docs: короткий документ (<= full_doc_max_chars) отдаётся целиком, длинный — фрагментами.
     mode=chunks: всегда только найденные фрагменты (+ шапка документа).
+    meta_headers: в заголовке блока — подпись из метаданных (вид, номер, дата, стороны, статус
+    редакции) вместо имени файла.
+    corporate_full: все документы компании (не нормы) идут целиком, даже не найденные поиском, —
+    сначала найденные в порядке релевантности, затем остальные. У них свой бюджет
+    corporate_max_chars, бюджет max_chars остаётся за нормами. Документ, не влезший в свой бюджет,
+    обрабатывается как обычный (если найден поиском) или пропускается.
     """
     order: list[int] = []
     by_doc: dict[int, list[Chunk]] = {}
@@ -54,40 +82,64 @@ def build_context(
             order.append(hit.chunk.doc_id)
             by_doc[hit.chunk.doc_id] = []
         by_doc[hit.chunk.doc_id].append(hit.chunk)
+    corporate = [i for i in sorted(docs) if docs[i].meta.category == CORPORATE] if corporate_full else []
+    order += [i for i in corporate if i not in by_doc]
+    corporate_set = set(corporate)
 
     blocks: list[str] = []
-    used = 0
-    for number, doc_id in enumerate(order, 1):
+    used = corporate_used = 0
+    for doc_id in order:
         doc = docs[doc_id]
+        header = f"=== Документ {len(blocks) + 1}: {doc_header(doc, meta_headers)} ===\n"
+        if doc_id in corporate_set:
+            block = header + doc.text
+            if corporate_used + len(block) <= corporate_max_chars:
+                blocks.append(block)
+                corporate_used += len(block)
+                continue
+            if doc_id not in by_doc:
+                continue
         if mode == "docs" and len(doc.text) <= full_doc_max_chars:
             body = doc.text
         else:
-            chunks = sorted(by_doc[doc_id], key=lambda c: c.ordinal)
-            parts = []
-            if chunks[0].ordinal != 0:
-                parts.append(_doc_preamble(doc))
-            previous = None
-            for chunk in chunks:
-                if previous is not None and chunk.ordinal != previous + 1 or previous is None and parts:
-                    parts.append("[…]")
-                parts.append(chunk.text)
-                previous = chunk.ordinal
-            body = "\n".join(parts)
-        block = f"=== Документ {number}: {doc.title} ===\n{body}"
+            body = _fragments(doc, by_doc[doc_id])
+        block = header + body
         if used + len(block) > max_chars:
             remaining = max_chars - used
             if remaining < 1000:
-                break
+                continue  # бюджет норм исчерпан, но документы компании ещё могут влезть в свой
             block = block[:remaining] + "\n[…обрезано…]"
         blocks.append(block)
         used += len(block)
     return "\n\n".join(blocks)
 
 
-def build_messages(question: str, context: str, today: date | None = None) -> list[dict]:
+CATALOG_NOTE = (
+    "Это полный перечень базы знаний: других документов в ней нет. Если вопрос касается договора, "
+    "контрагента, закона или статьи, которых нет в перечне, прямо скажи, что такого документа в базе знаний нет, "
+    "и ответь на ту часть вопроса, которую подтверждают документы из перечня. Если документ есть в перечне, "
+    "но его текста нет среди приведённых ниже, не делай выводов о его содержании по названию."
+)
+
+
+def build_catalog(docs: dict[int, KBDocument] | list[KBDocument]) -> str:
+    """Перечень всех документов базы: подписи из метаданных, сначала документы компании, затем нормы."""
+    items = list(docs.values()) if isinstance(docs, dict) else list(docs)
+    corporate = [d for d in items if d.meta.category == CORPORATE]
+    laws = [d for d in items if d.meta.category != CORPORATE]
+    sections = []
+    for title, group in (("Документы компании", corporate), ("Нормативные акты", laws)):
+        if group:
+            sections.append(f"{title}:\n" + "\n".join(f"- {d.meta.label}" for d in group))
+    return "\n".join(sections)
+
+
+def build_messages(question: str, context: str, today: date | None = None, catalog: str = "") -> list[dict]:
     today = today or date.today()
+    catalog_part = f"Перечень всех документов базы знаний:\n{catalog}\n\n{CATALOG_NOTE}\n\n" if catalog else ""
     user = (
         f"Сегодня {today.strftime('%d.%m.%Y')}.\n\n"
+        f"{catalog_part}"
         f"Документы из базы знаний:\n\n{context}\n\n"
         f"Вопрос:\n{question}"
     )
