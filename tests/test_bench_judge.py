@@ -1,4 +1,5 @@
 import json
+from datetime import date
 
 import pytest
 
@@ -55,6 +56,17 @@ def test_two_rounds_with_swapped_positions():
     assert "## Ответ A\nНАШ" in seen[1] and "## Ответ B\nБАЗА" in seen[1]
     assert [r.score for r in result.rounds] == [0.75, 0.5]
     assert result.score == 0.625
+
+
+def test_judge_is_told_the_date_the_assistant_saw():
+    seen = []
+
+    def chat(messages):
+        seen.append(messages[1]["content"])
+        return judgement("A=B")
+
+    judge_case(chat, CASE, "НАШ", "БАЗА", docs=[], today=date(2026, 11, 12))
+    assert all("Сегодня 12.11.2026." in prompt for prompt in seen)
 
 
 def test_fabrication_in_any_round_zeroes_the_question():
