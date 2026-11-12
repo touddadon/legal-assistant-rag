@@ -26,10 +26,12 @@ VERDICTS = ("A>>B", "A>B", "A=B", "B>A", "B>>A")
 B_SCORE = {"A>>B": 0.0, "A>B": 0.25, "A=B": 0.5, "B>A": 0.75, "B>>A": 1.0}
 
 # Документы не длиннее FULL_DOC_CHARS судья видит всегда и целиком: иначе верная ссылка ответа на статью,
-# которой нет в sources вопроса, выглядит для него выдумкой. Длиннее (большие статьи НК) — только если
-# это источник вопроса, и то окнами вокруг excerpts.
+# которой нет в sources вопроса, выглядит для него выдумкой. Длиннее (большие статьи НК, ~80–95 тыс. символов):
+# источник вопроса — целиком, остальные — оглавлением пунктов. Раньше источник показывался окнами вокруг
+# excerpts, и судья считал выдумкой верные факты из других пунктов той же статьи.
 FULL_DOC_CHARS = 40_000
-EXCERPT_WINDOW = 2_500
+OUTLINE_LINE_CHARS = 300
+_POINT_RE = re.compile(r"^\d+(?:\.\d+)*\. ")
 
 SYSTEM_PROMPT = """Ты — эксперт-юрист и беспристрастный судья. Ты сравниваешь два ответа юридического ассистента на один вопрос сотрудника компании.
 
@@ -151,32 +153,20 @@ def parse_judgement(text: str) -> dict:
     }
 
 
-def _windows(text: str, needles: list[str], window: int = EXCERPT_WINDOW) -> str:
-    spans: list[tuple[int, int]] = []
-    for needle in needles:
-        pos = text.find(needle)
-        if pos >= 0:
-            spans.append((max(0, pos - window // 5), min(len(text), pos + window)))
-    if not spans:
-        return text[:window] + "\n[…]"
-    spans.sort()
-    merged = [spans[0]]
-    for start, end in spans[1:]:
-        if start <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
-        else:
-            merged.append((start, end))
-    return "\n[…]\n".join(text[s:e] for s, e in merged)
+def outline(text: str, line_chars: int = OUTLINE_LINE_CHARS) -> str:
+    """Начала нумерованных пунктов большой статьи: судья видит её структуру, не читая весь текст."""
+    lines = [line[:line_chars] for line in text.splitlines() if _POINT_RE.match(line)]
+    return "[полный текст не показан, только начала пунктов]\n" + "\n".join(lines)
 
 
 def build_reference(case: Case, docs: list[KBDocument]) -> tuple[str, str]:
-    """(перечень документов, тексты для судьи): все документы обычного размера + большие источники вопроса."""
+    """(перечень документов, тексты для судьи): документы обычного размера и источники вопроса — целиком,
+    остальные большие статьи — оглавлением пунктов."""
     titles = "\n".join(f"- {d.title}" for d in docs)
-    picked = [d for d in docs if len(d.text) <= FULL_DOC_CHARS or any(s in d.name for s in case.sources)]
     blocks = []
-    for doc in picked:
-        body = doc.text if len(doc.text) <= FULL_DOC_CHARS else _windows(doc.text, case.excerpts)
-        blocks.append(f"=== {doc.title} ===\n{body}")
+    for doc in docs:
+        full = len(doc.text) <= FULL_DOC_CHARS or any(s in doc.name for s in case.sources)
+        blocks.append(f"=== {doc.title} ===\n{doc.text if full else outline(doc.text)}")
     return titles, "\n\n".join(blocks)
 
 
