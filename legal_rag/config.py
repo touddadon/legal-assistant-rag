@@ -111,6 +111,8 @@ class Settings:
     # и реранк, extra_query_top_n лучших фрагментов добавляются к выдаче простого вопроса
     extra_queries: bool = field(default_factory=lambda: env_bool("RAG_EXTRA_QUERIES", True))
     extra_query_top_n: int = field(default_factory=lambda: env_int("RAG_EXTRA_QUERY_TOP_N", 3, 1, 12))
+    # проверка ссылок обычного ответа по его контексту и перечню без модели; не нашлись — один повтор с разбором
+    answer_check: bool = field(default_factory=lambda: env_bool("RAG_ANSWER_CHECK", True))
     # у планировщика свой лимит токенов и reasoning_effort: при 4096 рассуждение съедало ответ
     planner_max_tokens: int = field(default_factory=lambda: env_int("RAG_PLANNER_MAX_TOKENS", 8192, 256, 32768))
     planner_reasoning_effort: str = field(default_factory=lambda: env("RAG_PLANNER_REASONING_EFFORT", default="low"))

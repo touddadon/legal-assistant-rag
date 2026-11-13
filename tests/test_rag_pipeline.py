@@ -18,9 +18,10 @@ DOCS = [SMALL, BIG]
 
 @pytest.fixture(autouse=True)
 def single_path(monkeypatch):
-    """Эти тесты проверяют прежний путь: декомпозиция и пометки о датах выключены (свои тесты — отдельно)."""
+    """Эти тесты проверяют прежний путь: декомпозиция, пометки о датах и проверка ссылок выключены (свои тесты — отдельно)."""
     monkeypatch.setenv("RAG_DECOMPOSE", "0")
     monkeypatch.setenv("RAG_DATE_NOTES", "0")
+    monkeypatch.setenv("RAG_ANSWER_CHECK", "0")
 
 class FakeClient:
     def __init__(self, answer="**Ответ:** 450 000 рублей (п. 1.1).", fail_chat=False):

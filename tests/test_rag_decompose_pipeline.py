@@ -37,7 +37,10 @@ class ScriptedClient:
         else:
             kind = "single"
         self.calls.append((kind, messages, max_tokens, extra))
-        item = self.subs.pop(0) if kind in ("sub", "retry") else {"plan": self.plan, "compose": self.compose, "single": self.single}[kind]
+        if kind == "retry" and SUB_ANSWER_INSTRUCTION not in messages[1]["content"]:
+            item = self.single  # повтор обычного ответа после проверки ссылок
+        else:
+            item = self.subs.pop(0) if kind in ("sub", "retry") else {"plan": self.plan, "compose": self.compose, "single": self.single}[kind]
         if isinstance(item, Exception):
             raise item
         return item
@@ -76,7 +79,7 @@ def test_simple_question_keeps_the_old_path(tmp_path, monkeypatch):
     client = ScriptedClient(plan=PLAN_ONE)
     pipeline, answer = run(tmp_path, monkeypatch, client)
     assert answer == "Ответ целиком." and client.kinds() == ["plan", "single"]
-    assert pipeline.decompose_stats == {"single": 1}
+    assert pipeline.decompose_stats["single"] == 1 and "multi" not in pipeline.decompose_stats
 
 
 def test_planner_gets_own_tokens_and_reasoning_effort(tmp_path, monkeypatch):
@@ -105,10 +108,10 @@ def test_failures_fall_back_to_the_old_path(tmp_path, monkeypatch):
 def test_no_decomposition_close_to_deadline_or_when_off(tmp_path, monkeypatch):
     client = ScriptedClient(deadline=time.monotonic() + 100)
     pipeline, answer = run(tmp_path, monkeypatch, client, RAG_DECOMPOSE_RESERVE_SEC=300)
-    assert client.kinds() == ["single"] and pipeline.decompose_stats == {"no_time": 1}
+    assert client.kinds() == ["single"] and pipeline.decompose_stats["no_time"] == 1
     client = ScriptedClient()
     pipeline, _ = run(tmp_path, monkeypatch, client, RAG_DECOMPOSE=0)
-    assert client.kinds() == ["single"] and not pipeline.decompose_stats
+    assert client.kinds() == ["single"] and not {"single", "multi", "plan_failed"} & set(pipeline.decompose_stats)
 
 
 def test_sub_question_retrieval_uses_its_own_size(tmp_path, monkeypatch):
@@ -280,3 +283,32 @@ def test_planner_search_queries_add_fragments_to_a_simple_question(tmp_path, mon
         pipeline.answer("В договоре цена включает НДС 20%. Договор правильный?")
         assert ("налоговой ставке 22 процента" in client.calls[-1][1][-1]["content"]) is expected
         assert (pipeline.decompose_stats["search_added"] > 0) is expected
+
+
+
+def test_single_answer_with_unknown_reference_is_retried(tmp_path, monkeypatch):
+    for single, expected_kinds, stat in (
+        ("Плата 450 000 рублей (договор аренды № А-1, п. 1.1).", ["plan", "single"], "answer_cite_ok"),
+        ("Плата 450 000 рублей по ст. 614 ГК РФ.", ["plan", "single", "retry"], "answer_cite_unfixed"),
+    ):
+        client = ScriptedClient(plan=PLAN_ONE, single=single)
+        pipeline, answer = run(tmp_path, monkeypatch, client, RAG_ANSWER_CHECK=1)
+        assert client.kinds() == expected_kinds and pipeline.decompose_stats[stat] == 1
+    retry = client.calls[-1][1]
+    assert retry[-2] == {"role": "assistant", "content": "Плата 450 000 рублей по ст. 614 ГК РФ."}
+    assert "- ст. 614: нет ни в приведённых документах" in retry[-1]["content"] and "- ГК РФ" in retry[-1]["content"]
+    assert answer == "Плата 450 000 рублей по ст. 614 ГК РФ."  # повтор не лучше — остаётся первый ответ
+
+
+def test_single_answer_retry_is_taken_when_better(tmp_path, monkeypatch):
+    class Fixing(ScriptedClient):
+        def chat(self, messages, model, temperature, max_tokens, extra=None):
+            if messages[-1]["content"].startswith("Проверка нашла в твоём ответе"):
+                self.calls.append(("retry", messages, max_tokens, extra))
+                return "Плата 450 000 рублей (договор аренды № А-1, п. 1.1)."
+            return super().chat(messages, model, temperature, max_tokens, extra)
+
+    client = Fixing(plan=PLAN_ONE, single="Плата 450 000 рублей по ст. 614 ГК РФ.")
+    pipeline, answer = run(tmp_path, monkeypatch, client, RAG_ANSWER_CHECK=1)
+    assert answer == "Плата 450 000 рублей (договор аренды № А-1, п. 1.1)."
+    assert pipeline.decompose_stats["answer_cite_fixed"] == 1

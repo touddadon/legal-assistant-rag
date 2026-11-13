@@ -17,6 +17,7 @@ from .decompose import (
     SubQuestion,
     SUB_ANSWER_INSTRUCTION,
     build_compose_messages,
+    build_answer_retry_messages,
     build_planner_messages,
     parse_search,
     build_retry_messages,
@@ -340,17 +341,46 @@ class RAGPipeline:
             ),
         ]
         for name, context, max_tokens in attempts:
+            messages = build_messages(
+                question, context, catalog=self.catalog, date_rule=s.date_notes, period_label=period_label,
+                no_memory_acts=s.no_memory_acts,
+            )
             try:
-                answer = self.client.chat(build_messages(
-                        question, context, catalog=self.catalog, date_rule=s.date_notes, period_label=period_label,
-                        no_memory_acts=s.no_memory_acts,
-                    ), s.model, s.temperature, max_tokens)
+                answer = self.client.chat(messages, s.model, s.temperature, max_tokens)
                 self._count(name)
+                if s.answer_check:
+                    answer = self._checked_answer(answer, messages, context, max_tokens)
                 return clean_answer(answer)
             except LLMError as exc:
                 print(f"Генерация ({name}, {len(context)} символов) не удалась: {exc}", file=sys.stderr, flush=True)
         self._count("extractive")
         return clean_answer(extractive_answer(question, hits, self.retriever.docs))
+
+    def _checked_answer(self, answer: str, messages: list[dict], context: str, max_tokens: int) -> str:
+        """RAG_ANSWER_CHECK: ссылки ответа (№, статьи, пункты, NNN-ФЗ, кодексы) есть в контексте или перечне?
+        Нет — один повтор с черновиком и разбором; берём повтор, только если проблемных ссылок в нём меньше."""
+        s = self.settings
+        missing = find_unsupported(SubAnswer(answer), context, self.catalog)
+        if not missing:
+            self._decompose_stat("answer_cite_ok")
+            return answer
+        if not self._time_left(s.decompose_reserve_sec):
+            self._decompose_stat("answer_cite_no_time")
+            return answer
+        try:
+            again = self.client.chat(
+                build_answer_retry_messages(messages, answer, missing), s.model, s.temperature, max_tokens
+            )
+        except LLMError as exc:
+            print(f"Повтор ответа после проверки ссылок не удался: {exc}", file=sys.stderr, flush=True)
+            self._decompose_stat("answer_cite_error")
+            return answer
+        left = find_unsupported(SubAnswer(again), context, self.catalog)
+        if len(left) < len(missing):
+            self._decompose_stat("answer_cite_fixed" if not left else "answer_cite_partly")
+            return again
+        self._decompose_stat("answer_cite_unfixed")
+        return answer
 
     def answer_without_llm(self, question: str) -> str:
         """Когда бюджет времени исчерпан: только поиск и цитата, без запросов к модели и реранкеру."""

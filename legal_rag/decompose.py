@@ -210,6 +210,22 @@ def describe_problems(missing: list[str]) -> str:
     return "\n".join(lines)
 
 
+ANSWER_RETRY_NOTE = (
+    "Проверка нашла в твоём ответе ссылки, которых нет в приведённых документах:\n{problems}\n\n"
+    "Не называй законы, статьи, пункты и документы, которых нет в тексте документов выше и в перечне базы знаний, — "
+    "даже чтобы сказать, что их нет. Перепиши ответ: оставь только то, что подтверждается документами, со ссылками "
+    "на них. Соблюдай все правила системного сообщения. Выведи только ответ пользователю, без упоминания проверки."
+)
+
+
+def build_answer_retry_messages(messages: list[dict], answer: str, missing: list[str]) -> list[dict]:
+    """Повтор обычного (не по частям) ответа: черновик и разбор его ссылок."""
+    return messages + [
+        {"role": "assistant", "content": answer},
+        {"role": "user", "content": ANSWER_RETRY_NOTE.format(problems=describe_problems(missing))},
+    ]
+
+
 def build_retry_messages(messages: list[dict], previous: SubAnswer, missing: list[str]) -> list[dict]:
     """Повтор продолжением диалога: черновик модели и разбор его ссылок."""
     draft = json.dumps(
