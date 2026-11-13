@@ -202,7 +202,8 @@ def build_retry_messages(messages: list[dict], previous: SubAnswer, missing: lis
 ACT_RE = re.compile(
     r"\b(?P<law>\d{1,4}-ФЗ)\b"
     r"|\b(?P<code>ГК|НК|ТК|КоАП|ЖК|УК|АПК|ГПК|БК|СК|ЗК)\s+РФ\b"
-    r"|\b(?P<full>Гражданск|Налогов|Трудов|Жилищн|Уголовн|Бюджетн|Семейн|Земельн)\w*\s+кодекс",
+    r"|\b(?P<full>Гражданск|Налогов|Трудов|Жилищн|Уголовн|Бюджетн|Семейн|Земельн)\w*\s+кодекс"
+    r"|\bглав[аеуыи]\s+(?P<chapter>\d+(?:\.\d+)*)",
 )
 CODE_STEMS = {
     "ГК": "гражданск", "НК": "налогов", "ТК": "трудов", "ЖК": "жилищн", "УК": "уголовн",
@@ -241,8 +242,10 @@ def split_blocks(context: str) -> list[str]:
 def find_unsupported(sub: SubAnswer, context: str, catalog: str = "") -> list[str]:
     """Ссылки подответа, которых нет в его контексте. Проверяется наличие в тексте (в том числе внутри цитируемых
     норм), а не смысл:
-    - номера документов (№ …), статьи (ст. …) и пункты (п. …, ч. …) — в контексте;
-    - федеральные законы (NNN-ФЗ) и кодексы (ГК РФ, «Налоговый кодекс») — в контексте или в перечне базы;
+    - номера документов (№ …) и статьи (ст. …) — в контексте или в перечне базы (упоминать документ из перечня
+      можно, даже если его текста нет в контексте);
+    - пункты (п. …, ч. …) — в контексте;
+    - федеральные законы (NNN-ФЗ), кодексы (ГК РФ, «Налоговый кодекс») и главы — в контексте или в перечне базы;
     - пункт из элемента списка источников, где указан документ (№ … или ст. …), — в блоке этого документа."""
     text = " ".join([sub.answer, *(sub.citations or [])])
     haystack = (context + "\n" + catalog).lower()
@@ -255,10 +258,10 @@ def find_unsupported(sub: SubAnswer, context: str, catalog: str = "") -> list[st
     for match in CITE_RE.finditer(text):
         if match.group("number"):
             value = match.group("number").rstrip(".,;:)»")
-            if value not in context:
+            if value not in context and value not in catalog:
                 add(f"№ {value}")
         elif match.group("article"):
-            if not _article_in(match.group("article"), context):
+            if not _article_in(match.group("article"), context) and not _article_in(match.group("article"), catalog):
                 add(f"ст. {match.group('article')}")
         elif not _clause_in(match.group("clause"), context):
             add(f"п. {match.group('clause')}")
@@ -266,6 +269,9 @@ def find_unsupported(sub: SubAnswer, context: str, catalog: str = "") -> list[st
         if match.group("law"):
             if match.group("law").lower() not in haystack:
                 add(match.group("law"))
+        elif match.group("chapter"):
+            if not re.search(rf"глав[аеуыи]\s+{re.escape(match.group('chapter'))}(?![\d.]\d)", haystack):
+                add(f"глава {match.group('chapter')}")
         elif match.group("code"):
             if not _code_known(match.group("code"), haystack):
                 add(f"{match.group('code')} РФ")

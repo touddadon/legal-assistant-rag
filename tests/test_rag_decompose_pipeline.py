@@ -208,3 +208,15 @@ def test_composed_answer_with_known_references_is_kept(tmp_path, monkeypatch):
     client = ScriptedClient(compose="Плата 450 000 рублей (договор аренды № А-1, п. 1.1).")
     pipeline, answer = run(tmp_path, monkeypatch, client)
     assert answer == "Плата 450 000 рублей (договор аренды № А-1, п. 1.1)." and "compose_unsupported" not in pipeline.decompose_stats
+
+
+def test_catalog_documents_may_be_mentioned_and_chapters_are_checked():
+    from legal_rag.decompose import SubAnswer, find_unsupported
+
+    ctx = "=== Документ 1: НК РФ, ст. 284 ===\nСтатья 284.\n1. Ставка 25 процентов."
+    catalog = "- Договор аренды № А-08/2024\n- ТК РФ, ст. 59\n- НК РФ, ст. 284"
+    check = lambda answer: find_unsupported(SubAnswer(answer), ctx, catalog)  # noqa: E731
+    assert check("в базе есть договор № А-08/2024 и ТК РФ, ст. 59") == []  # упоминание документов из перечня
+    assert check("25% (НК РФ, ст. 284, п. 1)") == []
+    assert check("25% (глава 25 НК РФ, ст. 284)") == ["глава 25"]
+    assert check("по договору № П-17/2024") == ["№ П-17/2024"]  # нет ни в контексте, ни в перечне
