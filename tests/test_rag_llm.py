@@ -99,6 +99,17 @@ def test_settings_env_aliases(monkeypatch):
     assert "secret" not in settings.summary()
 
 
+def test_max_tokens_floor_over_platform_value(monkeypatch):
+    monkeypatch.delenv("RAG_MIN_MAX_TOKENS", raising=False)
+    monkeypatch.setenv("MAX_TOKENS", "1024")
+    assert Settings().max_tokens == 4096
+    monkeypatch.setenv("MAX_TOKENS", "6000")
+    assert Settings().max_tokens == 6000  # большее значение платформы не урезаем
+    monkeypatch.setenv("MAX_TOKENS", "1024")
+    monkeypatch.setenv("RAG_MIN_MAX_TOKENS", "0")
+    assert Settings().max_tokens == 1024
+
+
 def test_client_error_message_has_body_and_status():
     client = make_client(lambda r: httpx.Response(400, text="context length exceeded"))
     with pytest.raises(LLMError) as info:

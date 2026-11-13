@@ -51,14 +51,20 @@ class LLMClient:
     def close(self) -> None:
         self.http.close()
 
-    def _post(self, path: str, kind: str, payload: dict) -> dict:
+    def _post(
+        self, path: str, kind: str, payload: dict, timeout: float | None = None, max_retries: int | None = None
+    ) -> dict:
+        """timeout / max_retries — свои пределы для необязательных вызовов (реранкер),
+        чтобы их сбой не съедал бюджет времени прогона."""
         headers = {"Authorization": f"Bearer {self.keys[kind]}"} if self.keys[kind] else {}
+        retries = self.max_retries if max_retries is None else max_retries
+        options = {} if timeout is None else {"timeout": timeout}
         last_error: Exception | None = None
-        for attempt in range(self.max_retries + 1):
+        for attempt in range(retries + 1):
             if self.deadline is not None and time.monotonic() > self.deadline:
                 raise LLMError(f"{path}: истёк бюджет времени") from last_error
             try:
-                response = self.http.post(self.base_url + path, json=payload, headers=headers)
+                response = self.http.post(self.base_url + path, json=payload, headers=headers, **options)
                 if response.status_code in RETRY_STATUS:
                     raise httpx.HTTPStatusError(f"HTTP {response.status_code}", request=response.request, response=response)
                 response.raise_for_status()
@@ -69,7 +75,7 @@ class LLMClient:
                 if status is not None and status not in RETRY_STATUS:
                     body = exc.response.text[:300].replace("\n", " ")
                     raise LLMError(f"{path}: HTTP {status}: {body}", status=status) from exc
-                if attempt == self.max_retries:
+                if attempt == retries:
                     break
                 # 429 от общего прокси на хакатоне — ждём дольше, но не дольше дедлайна
                 base = 4.0 if status == 429 else 1.0
@@ -118,9 +124,18 @@ class LLMClient:
         ordered = sorted(enumerate(data), key=lambda p: int(p[1].get("index", p[0])))
         return np.asarray([item["embedding"] for _, item in ordered], dtype="float32")
 
-    def rerank(self, query: str, documents: list[str], model: str, top_n: int) -> list[tuple[int, float]]:
+    def rerank(
+        self,
+        query: str,
+        documents: list[str],
+        model: str,
+        top_n: int,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+    ) -> list[tuple[int, float]]:
         payload = {"model": model, "query": query, "documents": documents, "top_n": min(top_n, len(documents))}
-        result = self._post("/rerank", "rerank", payload)
+        result = self._post("/rerank", "rerank", payload, timeout, max_retries)
         items = result.get("results", result.get("data", []))
         ranked = [(int(i["index"]), float(i.get("relevance_score", i.get("score", 0.0)))) for i in items]
         return [(i, s) for i, s in ranked if 0 <= i < len(documents)]

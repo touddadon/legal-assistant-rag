@@ -121,3 +121,13 @@ def chunk_search_text(chunk: Chunk, doc: KBDocument) -> str:
     """Текст для индексации: имя документа и раздел помогают и BM25, и эмбеддингам."""
     header = doc.title if not chunk.section or chunk.text.startswith(chunk.section) else f"{doc.title} — {chunk.section}"
     return f"{header}\n{chunk.text}"
+
+
+def rerank_pieces(chunk: Chunk, doc: KBDocument, piece_chars: int) -> list[str]:
+    """Тексты для реранкера: фрагмент, порезанный по предложениям на куски до piece_chars,
+    каждый с той же шапкой (документ и раздел), что и в chunk_search_text. 0 — фрагмент целиком."""
+    full = chunk_search_text(chunk, doc)
+    if not piece_chars or len(chunk.text) <= piece_chars * 3 // 2:
+        return [full]
+    header = full[: len(full) - len(chunk.text)]
+    return [header + piece for piece in split_long(chunk.text, piece_chars)]

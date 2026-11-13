@@ -108,6 +108,8 @@ def main() -> int:
         flush=True,
     )
     print(f"Как получены ответы: {dict(pipeline.outcomes)}", flush=True)
+    if settings.rerank:
+        print(f"Реранкер ({pipeline.reranker_model}): {dict(pipeline.rerank_stats)}", flush=True)
     if pending:  # зависшие запросы не должны держать процесс после записи файла
         os._exit(0)
     pool.shutdown(wait=False)
