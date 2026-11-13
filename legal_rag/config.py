@@ -94,9 +94,10 @@ class Settings:
     # несколько — свой поиск и ответ на каждый, затем сборка; любой сбой — прежний путь ---
     decompose: bool = field(default_factory=lambda: env_bool("RAG_DECOMPOSE", False))
     decompose_max_parts: int = field(default_factory=lambda: env_int("RAG_DECOMPOSE_MAX_PARTS", 4, 2, 8))
-    # фрагментов и символов контекста на один подвопрос
-    decompose_top_n: int = field(default_factory=lambda: env_int("RAG_DECOMPOSE_TOP_N", 6, 1, 50))
-    decompose_context_chars: int = field(default_factory=lambda: env_int("RAG_DECOMPOSE_CONTEXT_CHARS", 12000, 2000, 1_000_000))
+    # фрагментов и символов контекста на один подвопрос — как у обычного вопроса: при 6 / 12 000
+    # подвопросу не хватало пунктов (t16: без п. 2.3 модель вывела неверный порог)
+    decompose_top_n: int = field(default_factory=lambda: env_int("RAG_DECOMPOSE_TOP_N", 12, 1, 50))
+    decompose_context_chars: int = field(default_factory=lambda: env_int("RAG_DECOMPOSE_CONTEXT_CHARS", 24000, 2000, 1_000_000))
     # проверка ссылок подответа по его контексту без модели: не нашлись — один повтор, затем отметка для сборщика
     decompose_check: bool = field(default_factory=lambda: env_bool("RAG_DECOMPOSE_CHECK", True))
     # у планировщика свой лимит токенов и reasoning_effort: при 4096 рассуждение съедало ответ

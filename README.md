@@ -121,7 +121,7 @@ python solution.py --data-dir path/to/data --sample 4 --output /tmp/submission.c
 | `RAG_RERANK_TIMEOUT`, `RAG_RERANKER_FALLBACKS` | тайм-аут вызова реранкера; запасные идентификаторы, если прокси не принял `RERANKER_MODEL` | `30`, `qwen/qwen3-reranker-8b,Qwen/Qwen3-Reranker-8B` |
 | `RAG_MIN_MAX_TOKENS` | нижний порог `max_tokens` поверх `MAX_TOKENS` платформы (рассуждение модели тратит тот же лимит); `0` — как у платформы | `4096` |
 | `RAG_DECOMPOSE` | декомпозиция: планировщик делит вопрос на подвопросы; один — прежний путь, несколько — свой поиск и ответ на каждый (зависимые — по цепочке), затем сборка из ответов без новых фактов; любой сбой — прежний путь | `0` |
-| `RAG_DECOMPOSE_MAX_PARTS`, `RAG_DECOMPOSE_TOP_N`, `RAG_DECOMPOSE_CONTEXT_CHARS` | не больше частей (иначе прежний путь); фрагментов и символов контекста на подвопрос | `4`, `6`, `12000` |
+| `RAG_DECOMPOSE_MAX_PARTS`, `RAG_DECOMPOSE_TOP_N`, `RAG_DECOMPOSE_CONTEXT_CHARS` | не больше частей (иначе прежний путь); фрагментов и символов контекста на подвопрос | `4`, `12`, `24000` |
 | `RAG_DECOMPOSE_CHECK` | ссылки подответа (№ документа, статья, пункт) ищутся в его контексте без модели; не нашлись — один повтор с замечанием, снова нет — сборщик получает отметку «не подтверждено» | `1` |
 | `RAG_PLANNER_MAX_TOKENS`, `RAG_PLANNER_REASONING_EFFORT` | лимит токенов и `reasoning_effort` планировщика (`default` — не отправлять) | `8192`, `low` |
 | `RAG_DECOMPOSE_RESERVE_SEC` | не начинать декомпозицию, если до дедлайна прогона меньше стольких секунд | `300` |
