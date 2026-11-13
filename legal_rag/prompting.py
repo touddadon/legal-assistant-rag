@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 
 from .chunking import Chunk, chunk_search_text
+from .dates import DATE_RULE
 from .kb import KBDocument
 from .metadata import CORPORATE
 from .retrieval import Hit, tokenize
@@ -123,6 +124,7 @@ def build_context(
     corporate_full: bool = False,
     corporate_max_chars: int = 40000,
     related: dict[int, list[int]] | None = None,
+    notes: dict[int, str] | None = None,
 ) -> str:
     """Группирует найденные фрагменты по документам в порядке релевантности.
 
@@ -161,6 +163,8 @@ def build_context(
     for doc_id in order:
         doc = docs[doc_id]
         header = f"=== Документ {len(blocks) + 1}: {doc_header(doc, meta_headers)} ===\n"
+        if notes and notes.get(doc_id):
+            header += f"Даты: {notes[doc_id]}\n"
         if doc_id in corporate_set:
             block = header + doc.text
             if corporate_used + len(block) <= corporate_max_chars:
@@ -204,16 +208,28 @@ def build_catalog(docs: dict[int, KBDocument] | list[KBDocument]) -> str:
     return "\n".join(sections)
 
 
-def build_messages(question: str, context: str, today: date | None = None, catalog: str = "") -> list[dict]:
+def build_messages(
+    question: str,
+    context: str,
+    today: date | None = None,
+    catalog: str = "",
+    date_rule: bool = False,
+    period_label: str = "",
+) -> list[dict]:
+    """date_rule: сегодняшняя дата и правило о датах в системном промпте (RAG_DATE_NOTES);
+    period_label: дата или период, на которые задан вопрос, — строкой в сообщении пользователя."""
     today = today or date.today()
     catalog_part = f"Перечень всех документов базы знаний:\n{catalog}\n\n{CATALOG_NOTE}\n\n" if catalog else ""
+    period_part = f"Дата, на которую задан вопрос: {period_label}.\n\n" if period_label else ""
     user = (
         f"Сегодня {today.strftime('%d.%m.%Y')}.\n\n"
+        f"{period_part}"
         f"{catalog_part}"
         f"Документы из базы знаний:\n\n{context}\n\n"
         f"Вопрос:\n{question}"
     )
-    return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
+    system = SYSTEM_PROMPT + DATE_RULE.format(today=today.strftime("%d.%m.%Y")) if date_rule else SYSTEM_PROMPT
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
 def extractive_answer(question: str, hits: list[Hit], docs: dict[int, KBDocument], max_chars: int = 600) -> str:

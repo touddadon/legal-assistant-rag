@@ -5,11 +5,13 @@ from __future__ import annotations
 import re
 import sys
 import threading
+from datetime import date
 from collections import Counter
 from pathlib import Path
 
 from .chunking import chunk_documents, rerank_pieces
 from .config import Settings
+from .dates import document_note, question_period
 from .kb import load_documents
 from .llm import LLMClient, LLMError
 from .metadata import related_documents
@@ -161,7 +163,7 @@ class RAGPipeline:
         ranked = self._rerank(question, pool, len(pool) if cap else s.rerank_top_n)
         return select_hits(ranked, s.rerank_top_n, cap)
 
-    def context(self, hits: list[Hit]) -> str:
+    def context(self, hits: list[Hit], notes: dict[int, str] | None = None) -> str:
         assert self.retriever is not None
         s = self.settings
         return build_context(
@@ -174,7 +176,16 @@ class RAGPipeline:
             corporate_full=s.corporate_full,
             corporate_max_chars=s.corporate_max_chars,
             related=self.related,
+            notes=notes,
         )
+
+    def date_notes(self, question: str) -> tuple[str, dict[int, str]]:
+        """RAG_DATE_NOTES: дата вопроса (строкой) и пометки о действии документов на неё."""
+        assert self.retriever is not None
+        today = date.today()
+        period = question_period(question, today)
+        notes = {i: document_note(doc.meta, period, today) for i, doc in self.retriever.docs.items()}
+        return (period.label if period else ""), {i: n for i, n in notes.items() if n}
 
     def answer(self, question: str) -> str:
         """Цепочка: полный контекст -> короткий контекст с запасом токенов -> цитата без модели."""
@@ -184,18 +195,21 @@ class RAGPipeline:
             return FALLBACK_ANSWER
         s = self.settings
         assert self.retriever is not None
+        period_label, notes = self.date_notes(question) if s.date_notes else ("", {})
         attempts = [
-            ("full", self.context(hits), s.max_tokens),
+            ("full", self.context(hits, notes), s.max_tokens),
             # меньше входных токенов (лимиты/тайм-ауты прокси) и больше выходных (рассуждения модели)
             (
                 "small",
-                build_context(hits[:4], self.retriever.docs, "chunks", 0, s.fallback_context_chars, s.meta_headers),
+                build_context(hits[:4], self.retriever.docs, "chunks", 0, s.fallback_context_chars, s.meta_headers, notes=notes),
                 max(2 * s.max_tokens, 2048),
             ),
         ]
         for name, context, max_tokens in attempts:
             try:
-                answer = self.client.chat(build_messages(question, context, catalog=self.catalog), s.model, s.temperature, max_tokens)
+                answer = self.client.chat(build_messages(
+                        question, context, catalog=self.catalog, date_rule=s.date_notes, period_label=period_label
+                    ), s.model, s.temperature, max_tokens)
                 self._count(name)
                 return clean_answer(answer)
             except LLMError as exc:

@@ -102,3 +102,62 @@ def question_period(question: str, today: date | None = None) -> Period | None:
         if period:
             return period
     return None
+
+
+def _fmt(d: date) -> str:
+    return d.strftime("%d.%m.%Y")
+
+
+def document_note(meta: DocMeta, period: Period | None, today: date | None = None) -> str:
+    """Пометка о действии документа на дату вопроса (пусто — сказать нечего).
+    Без даты в вопросе: только будущие изменения норм (текст может их уже включать)."""
+    today = today or date.today()
+    if meta.category == CORPORATE:
+        if period is None:
+            return ""
+        vf, vt = to_date(meta.valid_from), to_date(meta.valid_to)
+        on = f"на {period.label}"
+        if vf and period.end < vf:
+            return f"{on} ещё не действовал: действует с {meta.valid_from}"
+        if vt and meta.lost_force and period.start >= vt:
+            return f"{on} уже не действовал: утратил силу с {meta.valid_to}"
+        if vt and meta.lost_force and period.start < vt <= period.end:
+            return f"действовал только до {meta.valid_to} (утратил силу в течение периода {period.text})"
+        if vf and period.start < vf <= period.end:
+            return f"вступил в силу в течение периода {period.text}: действует с {meta.valid_from}"
+        if vt and not meta.lost_force and period.start > vt:
+            if meta.auto_renew:
+                return f"срок действия был до {meta.valid_to}, договор продлевается автоматически"
+            return f"{on} срок действия уже истёк ({meta.valid_to})"
+        return f"{on} действовал" if vf else ""
+    changes = [d for d in (to_date(c) for c in meta.changes) if d]
+    whole = [d for d in (to_date(c) for c in meta.article_changes) if d]
+    as_of = f" (текст — по состоянию на {meta.as_of})" if meta.as_of else ""
+    parts = []
+    future = [c for c in changes if c > today]
+    if future:
+        parts.append(
+            f"изменения с {', '.join(_fmt(c) for c in future)} ещё не вступили в силу (сегодня {_fmt(today)}), "
+            "но текст ниже может их уже включать"
+        )
+    if period is not None and period.start < today:
+        whole_after = [c for c in whole if period.start < c <= today]
+        after = [c for c in changes if period.start < c <= today and c not in whole_after]
+        if whole_after:
+            parts.append(
+                f"статья изменена с {', '.join(_fmt(c) for c in whole_after)}, после начала периода {period.text}{as_of}: "
+                f"редакции, действовавшей на {period.text}, в базе нет"
+            )
+        elif after:
+            parts.append(
+                f"после начала периода {period.text} менялись отдельные пункты ({', '.join(_fmt(c) for c in after)}){as_of}: "
+                "если у нужного пункта есть пометка об изменении после этой даты, его прежней редакции в базе нет"
+            )
+    return "; ".join(parts)
+
+
+DATE_RULE = """
+
+Сегодня {today}. «Сейчас», «действующий», «на сегодня» в вопросе означают эту дату. Если вопрос задан
+на другую дату или период, применяй документы и редакции, действовавшие тогда. Пометки «Даты:» под заголовками
+документов вычислены по датам самих документов — опирайся на них, а не пересчитывай."""

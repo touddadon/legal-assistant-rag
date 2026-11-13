@@ -37,6 +37,8 @@ EXPORT_RE = re.compile(r"^\s*Дата выгрузки:\s*(\d{1,2}\.\d{1,2}\.\d{
 DATE_TEXT = r"(\d{1,2}\.\d{1,2}\.\d{4}|\d{1,2}\s+(?:" + "|".join(MONTHS) + r")\s+\d{4})"
 # «Статья 59 изменена с 1 марта 2027 г.», «Пункт 3 изменен с …», «изменения, вступающие в силу с 1 января 2007 г.»
 CHANGE_RE = re.compile(r"(?:изменен\w*|дополнен\w*|введен\w*|вступающ\w*\s+в\s+силу|вступает\s+в\s+силу)\s+с\s+" + DATE_TEXT, re.I)
+# изменение статьи целиком: «Статья 59 изменена с 1 марта 2027 г.» (а не отдельного пункта)
+ARTICLE_CHANGE_RE = re.compile(r"^\s*Статья\s+[\d.]+\s+(?:изменен\w*|дополнен\w*)\s+с\s+" + DATE_TEXT, re.I | re.M)
 VALID_TO_RE = re.compile(r"действует\s+до\s+" + DATE_TEXT, re.I)
 AUTO_RENEW_RE = re.compile(r"автоматически\s+продлева", re.I)
 ABBREV_RE = re.compile(r"(«[^»]*»|\b(?:ООО|АО|ПАО|ЗАО|ИП|РФ)\b)")
@@ -64,6 +66,7 @@ class DocMeta:
     valid_to: str = ""  # до какой даты (утратил силу с / действует до)
     auto_renew: bool = False  # договор продлевается автоматически
     changes: list[str] = field(default_factory=list)  # нормы: даты изменений статьи и её пунктов, по возрастанию
+    article_changes: list[str] = field(default_factory=list)  # нормы: даты изменений статьи целиком
 
     @property
     def label(self) -> str:
@@ -257,9 +260,9 @@ def parse_validity(meta: DocMeta, text: str) -> None:
     meta.auto_renew = bool(AUTO_RENEW_RE.search(text))
 
 
-def parse_changes(text: str) -> list[str]:
-    """Нормы: даты изменений статьи и её пунктов из пометок «… изменен(а) с <дата>», по возрастанию."""
-    found = {to_date(m.group(1)) for m in CHANGE_RE.finditer(text)}
+def parse_changes(text: str, pattern: re.Pattern = CHANGE_RE) -> list[str]:
+    """Нормы: даты изменений из пометок «… изменен(а) с <дата>», по возрастанию."""
+    found = {to_date(m.group(1)) for m in pattern.finditer(text)}
     return [d.strftime("%d.%m.%Y") for d in sorted(x for x in found if x)]
 
 
@@ -269,6 +272,7 @@ def parse_metadata(name: str, text: str) -> DocMeta:
     if meta.category == LAW:
         parse_law(meta, rest, text)
         meta.changes = parse_changes(text)
+        meta.article_changes = parse_changes(text, ARTICLE_CHANGE_RE)
     else:
         parse_corporate(meta, rest, text)
     return meta
