@@ -76,3 +76,76 @@ def parse_plan(text: str, max_parts: int = 4) -> list[SubQuestion] | None:
     if not subs or len(subs) > max_parts:
         return None
     return subs
+
+
+# --- ответы на подвопросы и сборка -------------------------------------------------------
+
+SUB_ANSWER_INSTRUCTION = """
+
+Это часть более общего вопроса пользователя. Ответь только на этот подвопрос по правилам системного сообщения
+и верни только JSON без Markdown:
+{"answer": "ответ 1–3 предложения со ссылками на документ и пункт",
+ "status": "found" — ответ есть в документах, "not_found" — в документах базы его нет, "conflict" — документы противоречат,
+ "citations": ["вид и номер документа, пункт", ...]}"""
+
+STATUS_NOTE = {
+    "not_found": "в документах базы знаний ответа нет",
+    "conflict": "документы базы знаний противоречат друг другу",
+}
+
+COMPOSE_INSTRUCTION = """Составь итоговый ответ на вопрос пользователя только из этих ответов на его части.
+Не добавляй сумм, сроков, ставок, документов, пунктов и других фактов, которых в них нет. Сначала ответь
+на главное, затем на остальные части; повторы объедини. Если на какую-то часть ответа в базе знаний нет,
+скажи об этом про эту часть, не называя актов, которых нет в перечне. Соблюдай все правила системного
+сообщения: источники, краткость (обычно до 150 слов), без Markdown. Выведи только ответ пользователю."""
+
+
+@dataclass
+class SubAnswer:
+    answer: str
+    status: str = "unknown"  # found / not_found / conflict / unknown (не JSON)
+    citations: list[str] | None = None
+
+
+def with_previous(sub: SubQuestion, previous: SubAnswer | None) -> str:
+    """Текст зависимого подвопроса с ответом на предыдущий — для поиска и генерации."""
+    if not sub.depends_on_previous or previous is None:
+        return sub.text
+    return f"{sub.text}\n(Известно из предыдущего шага: {previous.answer})"
+
+
+def parse_sub_answer(text: str) -> SubAnswer:
+    """JSON подответа; если модель ответила текстом — берём текст как есть со статусом unknown."""
+    match = JSON_RE.search(text or "")
+    if match:
+        try:
+            data = json.loads(match.group(0))
+        except ValueError:
+            data = None
+        if isinstance(data, dict) and str(data.get("answer") or "").strip():
+            status = str(data.get("status") or "unknown").strip().lower()
+            raw = data.get("citations") or []
+            citations = [str(c).strip() for c in (raw if isinstance(raw, list) else [raw]) if str(c).strip()]
+            return SubAnswer(str(data["answer"]).strip(), status if status in {"found", "not_found", "conflict"} else "unknown", citations)
+    return SubAnswer((text or "").strip())
+
+
+def build_compose_messages(
+    system_prompt: str, question: str, parts: list[tuple[str, SubAnswer]], catalog: str = "", today: date | None = None
+) -> list[dict]:
+    today = today or date.today()
+    catalog_part = f"Перечень всех документов базы знаний:\n{catalog}\n\n" if catalog else ""
+    blocks = []
+    for i, (sub_text, sub) in enumerate(parts, 1):
+        lines = [f"{i}. Часть вопроса: {sub_text}", f"   Ответ: {sub.answer}"]
+        if sub.citations:
+            lines.append(f"   Источники: {'; '.join(sub.citations)}")
+        if sub.status in STATUS_NOTE:
+            lines.append(f"   Отметка: {STATUS_NOTE[sub.status]}")
+        blocks.append("\n".join(lines))
+    user = (
+        f"Сегодня {today.strftime('%d.%m.%Y')}.\n\n{catalog_part}"
+        f"Вопрос пользователя:\n{question}\n\n"
+        "Ответы на части вопроса, найденные по документам базы знаний:\n" + "\n".join(blocks) + "\n\n" + COMPOSE_INSTRUCTION
+    )
+    return [{"role": "system", "content": system_prompt}, {"role": "user", "content": user}]

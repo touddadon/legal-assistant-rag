@@ -5,15 +5,26 @@ from __future__ import annotations
 import re
 import sys
 import threading
+import time
 from collections import Counter
 from pathlib import Path
 
 from .chunking import chunk_documents, rerank_pieces
 from .config import Settings
+from .decompose import (
+    SubAnswer,
+    SubQuestion,
+    SUB_ANSWER_INSTRUCTION,
+    build_compose_messages,
+    build_planner_messages,
+    parse_plan,
+    parse_sub_answer,
+    with_previous,
+)
 from .kb import load_documents
 from .llm import LLMClient, LLMError
 from .metadata import related_documents
-from .prompting import FALLBACK_ANSWER, build_catalog, build_context, build_messages, extractive_answer
+from .prompting import FALLBACK_ANSWER, SYSTEM_PROMPT, build_catalog, build_context, build_messages, extractive_answer
 from .retrieval import Hit, HybridRetriever
 
 MAX_ANSWER_CHARS = 10_000
@@ -58,6 +69,8 @@ class RAGPipeline:
         self.related: dict[int, list[int]] = {}  # связанные документы компании (RAG_RELATED_DOCS)
         self.outcomes: Counter[str] = Counter()  # как получен ответ: full / small / extractive / empty
         self.rerank_stats: Counter[str] = Counter()  # ok / failed / skipped
+        # декомпозиция: single / multi / plan_failed / fallback / no_time
+        self.decompose_stats: Counter[str] = Counter()
         self.reranker_model = settings.reranker_model
         self.rerank_on = settings.rerank
         self._rerank_failures = 0
@@ -148,20 +161,23 @@ class RAGPipeline:
         order += [i for i in range(len(pool)) if i not in order]  # реранкер вернул меньше, чем просили: добираем по RRF
         return [pool[i] for i in order]
 
-    def retrieve(self, question: str) -> list[Hit]:
+    def retrieve(self, question: str, keep: int | None = None) -> list[Hit]:
+        """keep — сколько фрагментов вернуть (по умолчанию RAG_RERANK_TOP_N или RAG_TOP_K без реранкера)."""
         assert self.retriever is not None, "сначала build()"
         s = self.settings
         cap = s.max_chunks_per_doc
         if not s.rerank:
+            keep = keep or s.top_k
             # с лимитом на документ берём выдачу шире, чтобы было чем заменить отсеянное
-            ranked = self.retriever.search(question, s.top_k * 4 if cap else s.top_k)
-            return select_hits(ranked, s.top_k, cap)
-        pool = self.retriever.search(question, max(s.rerank_pool, s.rerank_top_n))
+            ranked = self.retriever.search(question, keep * 4 if cap else keep)
+            return select_hits(ranked, keep, cap)
+        keep = keep or s.rerank_top_n
+        pool = self.retriever.search(question, max(s.rerank_pool, keep))
         # у реранкера просим с запасом: часть лучших может отсеять лимит на документ
-        ranked = self._rerank(question, pool, len(pool) if cap else s.rerank_top_n)
-        return select_hits(ranked, s.rerank_top_n, cap)
+        ranked = self._rerank(question, pool, len(pool) if cap else keep)
+        return select_hits(ranked, keep, cap)
 
-    def context(self, hits: list[Hit]) -> str:
+    def context(self, hits: list[Hit], max_chars: int | None = None) -> str:
         assert self.retriever is not None
         s = self.settings
         return build_context(
@@ -169,14 +185,80 @@ class RAGPipeline:
             self.retriever.docs,
             s.context_mode,
             s.full_doc_max_chars,
-            s.context_max_chars,
+            max_chars or s.context_max_chars,
             s.meta_headers,
             corporate_full=s.corporate_full,
             corporate_max_chars=s.corporate_max_chars,
             related=self.related,
         )
 
+    def _decompose_stat(self, name: str) -> None:
+        with self._lock:
+            self.decompose_stats[name] += 1
+
+    def plan(self, question: str) -> list[SubQuestion] | None:
+        """Подвопросы от планировщика; None — планировщик сорвался или план негоден."""
+        s = self.settings
+        extra = {"reasoning_effort": s.planner_reasoning_effort} if s.planner_reasoning_effort not in ("", "default") else None
+        try:
+            raw = self.client.chat(
+                build_planner_messages(question, self.catalog, s.decompose_max_parts),
+                s.model, s.temperature, s.planner_max_tokens, extra=extra,
+            )
+        except LLMError as exc:
+            print(f"Планировщик не ответил: {exc}", file=sys.stderr, flush=True)
+            return None
+        return parse_plan(raw, s.decompose_max_parts)
+
+    def _time_left(self, reserve: int) -> bool:
+        deadline = getattr(self.client, "deadline", None)
+        return deadline is None or time.monotonic() < deadline - reserve
+
     def answer(self, question: str) -> str:
+        """Составной вопрос (RAG_DECOMPOSE) — по частям; простой или при любом сбое — прежним путём."""
+        s = self.settings
+        if s.decompose:
+            if not self._time_left(s.decompose_reserve_sec):
+                self._decompose_stat("no_time")
+            else:
+                subs = self.plan(question)
+                if subs is None:
+                    self._decompose_stat("plan_failed")
+                elif len(subs) == 1:
+                    self._decompose_stat("single")
+                else:
+                    try:
+                        answer = self.answer_by_parts(question, subs)
+                        self._decompose_stat("multi")
+                        self._count("decomposed")
+                        return answer
+                    except Exception as exc:  # noqa: BLE001 — любой сбой по частям: отвечаем целиком
+                        print(f"Ответ по частям не удался ({type(exc).__name__}: {exc}); отвечаю целиком", file=sys.stderr, flush=True)
+                        self._decompose_stat("fallback")
+        return self.answer_single(question)
+
+    def answer_by_parts(self, question: str, subs: list[SubQuestion]) -> str:
+        """Каждый подвопрос: свой поиск (меньше фрагментов), свой ответ в JSON; затем сборка.
+        Подвопросы идут по очереди: параллельность к прокси и так занята потоками вопросов.
+        Любой сбой — наружу, вызывающий ответит прежним путём."""
+        s = self.settings
+        assert self.retriever is not None
+        parts: list[tuple[str, SubAnswer]] = []
+        previous: SubAnswer | None = None
+        for sub in subs:
+            text = with_previous(sub, previous)
+            hits = self.retrieve(text, keep=s.decompose_top_n)
+            context = self.context(hits, max_chars=s.decompose_context_chars) if hits else ""
+            messages = build_messages(text, context, catalog=self.catalog)
+            messages[-1]["content"] += SUB_ANSWER_INSTRUCTION
+            previous = parse_sub_answer(self.client.chat(messages, s.model, s.temperature, s.max_tokens))
+            parts.append((sub.text, previous))
+        composed = self.client.chat(
+            build_compose_messages(SYSTEM_PROMPT, question, parts, catalog=self.catalog), s.model, s.temperature, s.max_tokens
+        )
+        return clean_answer(composed)
+
+    def answer_single(self, question: str) -> str:
         """Цепочка: полный контекст -> короткий контекст с запасом токенов -> цитата без модели."""
         hits = self.retrieve(question)
         if not hits:
