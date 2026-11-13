@@ -15,6 +15,11 @@ from .llm import LLMClient, LLMError
 from .metadata import related_documents
 from .prompting import FALLBACK_ANSWER, build_catalog, build_context, build_messages, extractive_answer
 from .retrieval import Hit, HybridRetriever
+from .rewrite import Prepared, prepare_question
+
+import json
+import os
+import time
 
 MAX_ANSWER_CHARS = 10_000
 # ответы прокси, после которых этот идентификатор реранкера пробовать бессмысленно
@@ -62,10 +67,26 @@ class RAGPipeline:
         self.rerank_on = settings.rerank
         self._rerank_failures = 0
         self._lock = threading.Lock()
+        self.debug_path = Path(os.environ["RAG_DEBUG_FILE"]) if os.environ.get("RAG_DEBUG_FILE") else None
+        self._dump_lock = threading.Lock()
 
+        
+        self.rewrite = os.environ.get("RAG_REWRITE", "1") == "1"
+        self.rewrite_model = os.environ.get("RAG_REWRITE_MODEL") or settings.model
+    def _dump(self, record: dict) -> None:
+        if not self.debug_path:
+            return
+        record["ts"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        with self._dump_lock:
+            with self.debug_path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(record, ensure_ascii=False) + "\n")
     def _count(self, outcome: str) -> None:
         with self._lock:
             self.outcomes[outcome] += 1
+    def prepare(self, question: str) -> Prepared:
+        if not self.rewrite:
+            return Prepared(question, question, False)
+        return prepare_question(self.client, question, self.rewrite_model)
 
     def build(self, kb_path: Path) -> None:
         docs = load_documents(kb_path)
@@ -82,6 +103,10 @@ class RAGPipeline:
             f"плотный поиск: {'да' if self.retriever.dense_enabled else 'нет'}",
             flush=True,
         )
+    def search_query(self, question: str) -> str:
+        if not self.rewrite:
+            return question
+        return prepare_question(self.client, question, self.rewrite_model)
 
     def _probe_reranker(self) -> None:
         """Один пробный вызов на старте: выбирает идентификатор реранкера, который принимает прокси."""
@@ -148,17 +173,21 @@ class RAGPipeline:
         order += [i for i in range(len(pool)) if i not in order]  # реранкер вернул меньше, чем просили: добираем по RRF
         return [pool[i] for i in order]
 
-    def retrieve(self, question: str) -> list[Hit]:
+    def retrieve(self, query: str) -> list[Hit]:
         assert self.retriever is not None, "сначала build()"
         s = self.settings
         cap = s.max_chunks_per_doc
+
+        
+        
+        hits = self.retriever.search(query, self.settings.top_k)
         if not s.rerank:
             # с лимитом на документ берём выдачу шире, чтобы было чем заменить отсеянное
-            ranked = self.retriever.search(question, s.top_k * 4 if cap else s.top_k)
+            ranked = self.retriever.search(query, s.top_k * 4 if cap else s.top_k)
             return select_hits(ranked, s.top_k, cap)
-        pool = self.retriever.search(question, max(s.rerank_pool, s.rerank_top_n))
+        pool = self.retriever.search(query, max(s.rerank_pool, s.rerank_top_n))
         # у реранкера просим с запасом: часть лучших может отсеять лимит на документ
-        ranked = self._rerank(question, pool, len(pool) if cap else s.rerank_top_n)
+        ranked = self._rerank(query, pool, len(pool) if cap else s.rerank_top_n)
         return select_hits(ranked, s.rerank_top_n, cap)
 
     def context(self, hits: list[Hit]) -> str:
@@ -178,10 +207,14 @@ class RAGPipeline:
 
     def answer(self, question: str) -> str:
         """Цепочка: полный контекст -> короткий контекст с запасом токенов -> цитата без модели."""
-        hits = self.retrieve(question)
+        prepared = self.prepare(question)
+        query = prepared.search_query
+        hits = self.retrieve(query)
+        
         if not hits:
             self._count("empty")
             return FALLBACK_ANSWER
+        no_llm = os.environ.get("RAG_NO_LLM") == "1"
         s = self.settings
         assert self.retriever is not None
         attempts = [
@@ -193,15 +226,29 @@ class RAGPipeline:
                 max(2 * s.max_tokens, 2048),
             ),
         ]
+        hits_dump = [
+            {
+                "rank": i,
+                "doc_id": h.chunk.doc_id,
+                "score": getattr(h, "score", None),
+                "text": h.chunk.text,  # поле может называться иначе, посмотрите в legal_rag_chunking
+            }
+            for i, h in enumerate(hits)
+        ]
         for name, context, max_tokens in attempts:
+            messages = build_messages(query, context, catalog=self.catalog)
+            self._dump({"question": query, "attempt": name, "hits": hits_dump,
+                        "context": context, "messages": messages})
+            if no_llm:
+                break  # модель не вызываем, в дамп записали только первую попытку (full)
             try:
-                answer = self.client.chat(build_messages(question, context, catalog=self.catalog), s.model, s.temperature, max_tokens)
+                answer = self.client.chat(messages, s.model, s.temperature, max_tokens)
                 self._count(name)
                 return clean_answer(answer)
             except LLMError as exc:
                 print(f"Генерация ({name}, {len(context)} символов) не удалась: {exc}", file=sys.stderr, flush=True)
         self._count("extractive")
-        return clean_answer(extractive_answer(question, hits, self.retriever.docs))
+        return clean_answer(extractive_answer(query, hits, self.retriever.docs))
 
     def answer_without_llm(self, question: str) -> str:
         """Когда бюджет времени исчерпан: только поиск и цитата, без запросов к модели и реранкеру."""
