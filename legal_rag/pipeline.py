@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import sys
 import threading
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from .llm import LLMClient, LLMError
 from .metadata import related_documents
 from .prompting import FALLBACK_ANSWER, build_catalog, build_context, build_messages, extractive_answer
 from .retrieval import Hit, HybridRetriever
+from .verification import build_revision_messages, build_verify_messages, parse_verdict
 
 MAX_ANSWER_CHARS = 10_000
 # ответы прокси, после которых этот идентификатор реранкера пробовать бессмысленно
@@ -58,6 +60,8 @@ class RAGPipeline:
         self.related: dict[int, list[int]] = {}  # связанные документы компании (RAG_RELATED_DOCS)
         self.outcomes: Counter[str] = Counter()  # как получен ответ: full / small / extractive / empty
         self.rerank_stats: Counter[str] = Counter()  # ok / failed / skipped
+        # проверка ответов: ok / fixed / revised_unchecked / unparsed / error / no_time
+        self.verify_stats: Counter[str] = Counter()
         self.reranker_model = settings.reranker_model
         self.rerank_on = settings.rerank
         self._rerank_failures = 0
@@ -194,14 +198,62 @@ class RAGPipeline:
             ),
         ]
         for name, context, max_tokens in attempts:
+            messages = build_messages(question, context, catalog=self.catalog)
             try:
-                answer = self.client.chat(build_messages(question, context, catalog=self.catalog), s.model, s.temperature, max_tokens)
-                self._count(name)
-                return clean_answer(answer)
+                answer = self.client.chat(messages, s.model, s.temperature, max_tokens)
             except LLMError as exc:
                 print(f"Генерация ({name}, {len(context)} символов) не удалась: {exc}", file=sys.stderr, flush=True)
+                continue
+            self._count(name)
+            if s.verify:
+                answer = self.verify_and_revise(question, context, messages, answer, max_tokens)
+            return clean_answer(answer)
         self._count("extractive")
         return clean_answer(extractive_answer(question, hits, self.retriever.docs))
+
+    def _verify_stat(self, name: str) -> None:
+        with self._lock:
+            self.verify_stats[name] += 1
+
+    def _time_for_verify(self) -> bool:
+        """Новые шаги проверки не начинаем, если до дедлайна прогона меньше RAG_VERIFY_RESERVE_SEC."""
+        deadline = getattr(self.client, "deadline", None)
+        return deadline is None or time.monotonic() < deadline - self.settings.verify_reserve_sec
+
+    def verify_and_revise(self, question: str, context: str, messages: list[dict], answer: str, max_tokens: int) -> str:
+        """Проверка -> доработка по замечаниям, не больше RAG_VERIFY_MAX_REVISIONS раз.
+        Последняя доработка отдаётся без проверки. Любой сбой — отдаём текущий ответ."""
+        s = self.settings
+        for revision in range(s.verify_max_revisions):
+            if not self._time_for_verify():
+                self._verify_stat("no_time")
+                return answer
+            try:
+                raw = self.client.chat(
+                    build_verify_messages(question, context, answer, self.catalog), s.model, s.temperature, s.max_tokens
+                )
+            except LLMError as exc:
+                print(f"Проверка ответа не удалась: {exc}", file=sys.stderr, flush=True)
+                self._verify_stat("error")
+                return answer
+            verdict = parse_verdict(raw)
+            if verdict is None:
+                self._verify_stat("unparsed")
+                return answer
+            ok, issues = verdict
+            if ok:
+                self._verify_stat("ok" if revision == 0 else "fixed")
+                return answer
+            try:
+                answer = self.client.chat(
+                    build_revision_messages(messages, answer, issues), s.model, s.temperature, max_tokens
+                )
+            except LLMError as exc:
+                print(f"Доработка ответа не удалась: {exc}", file=sys.stderr, flush=True)
+                self._verify_stat("error")
+                return answer
+        self._verify_stat("revised_unchecked")
+        return answer
 
     def answer_without_llm(self, question: str) -> str:
         """Когда бюджет времени исчерпан: только поиск и цитата, без запросов к модели и реранкеру."""

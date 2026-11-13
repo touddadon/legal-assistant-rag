@@ -90,6 +90,13 @@ class Settings:
     reranker_fallbacks: str = field(
         default_factory=lambda: env("RAG_RERANKER_FALLBACKS", default="qwen/qwen3-reranker-8b,Qwen/Qwen3-Reranker-8B")
     )
+    # проверка ответа отдельным вызовом модели (выдумки, противоречия документам, ложное «нет в базе»)
+    # и доработка по замечаниям: проверка -> доработка, не больше verify_max_revisions раз,
+    # последняя доработка отдаётся без проверки
+    verify: bool = field(default_factory=lambda: env_bool("RAG_VERIFY", False))
+    verify_max_revisions: int = field(default_factory=lambda: env_int("RAG_VERIFY_MAX_REVISIONS", 2, 1, 5))
+    # не начинать новые шаги проверки, если до дедлайна прогона осталось меньше стольких секунд
+    verify_reserve_sec: int = field(default_factory=lambda: env_int("RAG_VERIFY_RESERVE_SEC", 300, 0, 3600))
     # Передаётся как reasoning_effort (low/medium/high/...); пусто — параметр не отправляется.
     # Если прокси отвечает на него 400, клиент повторяет запрос без него и больше не шлёт.
     reasoning_effort: str = field(default_factory=lambda: env("RAG_REASONING_EFFORT"))
@@ -107,5 +114,6 @@ class Settings:
             f"context={self.context_mode}/{self.full_doc_max_chars}/{self.context_max_chars} "
             f"meta_headers={int(self.meta_headers)} corporate={int(self.corporate_full)}/{self.corporate_max_chars} catalog={int(self.catalog)} related={int(self.related_docs)} "
             f"workers={self.max_workers} temp={self.temperature} max_tokens={self.max_tokens} "
-            f"reasoning_effort={self.reasoning_effort or 'default'}"
+            f"reasoning_effort={self.reasoning_effort or 'default'} "
+            f"verify={f'{self.verify_max_revisions}/{self.verify_reserve_sec}s' if self.verify else 'off'}"
         )
