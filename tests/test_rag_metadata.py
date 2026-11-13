@@ -117,3 +117,37 @@ def test_related_documents_link_addenda_and_editions_only():
         6: DocMeta(LAW, kind="Статья закона"),
     }
     assert related_documents(metas) == {0: [1], 1: [0], 3: [4], 4: [3]}
+
+
+def test_validity_of_company_documents():
+    from legal_rag.metadata import parse_metadata
+
+    contract = parse_metadata(
+        "документы__Договор поставки ПТ-05-2023.txt",
+        "ДОГОВОР ПОСТАВКИ № ПТ-05/2023\nг. Москва — 20 июня 2023 г.\n9.1. Договор действует до 31 декабря 2024 г. "
+        "и автоматически продлевается на каждый следующий календарный год.",
+    )
+    assert (contract.valid_from, contract.valid_to, contract.auto_renew) == ("20.06.2023", "31.12.2024", True)
+    old = parse_metadata(
+        "документы__Регламент ред 2023.txt",
+        "РЕДАКЦИЯ УТРАТИЛА СИЛУ с 01.03.2025\nРЕГЛАМЕНТ СОГЛАСОВАНИЯ ДОГОВОРОВ ООО «МЕРИДИАН»\nРедакция от 10.01.2023",
+    )
+    assert (old.valid_from, old.valid_to) == ("10.01.2023", "01.03.2025")
+    new = parse_metadata(
+        "документы__Регламент ред 2025.txt",
+        "РЕГЛАМЕНТ СОГЛАСОВАНИЯ ДОГОВОРОВ ООО «МЕРИДИАН»\nРедакция от 01.03.2025\nДействует с 01.03.2025.",
+    )
+    assert (new.valid_from, new.valid_to) == ("01.03.2025", "")
+
+
+def test_law_change_dates_sorted_and_unique():
+    from legal_rag.metadata import parse_metadata, to_date
+
+    law = parse_metadata(
+        "законы__ТК_ст59_действующая.txt",
+        "Источник: Статья 59. ТК РФ Срочный трудовой договор.\nДата выгрузки: 10.10.2026\n\n"
+        "Статья 59 изменена с 1 марта 2027 г. - Федеральный закон\n\nСтатья 59 изменена с 1 сентября 2026 г. - ФЗ\n"
+        "Статья 59. Срочный трудовой договор\nПункт 3 изменен с 1 сентября 2026 г.\n",
+    )
+    assert law.changes == ["01.09.2026", "01.03.2027"]
+    assert to_date("1 марта 2027 г.").isoformat() == "2027-03-01" and to_date("нет даты") is None
