@@ -76,7 +76,7 @@ class Settings:
     related_docs: bool = field(default_factory=lambda: env_bool("RAG_RELATED_DOCS", True))
     # даты: сегодняшняя дата и правило о датах в системном промпте, дата вопроса в сообщении,
     # под заголовками документов — вычисленные пометки о действии на дату вопроса
-    date_notes: bool = field(default_factory=lambda: env_bool("RAG_DATE_NOTES", False))
+    date_notes: bool = field(default_factory=lambda: env_bool("RAG_DATE_NOTES", True))
     # перечень всех документов базы (подписи из метаданных) в каждом запросе
     catalog: bool = field(default_factory=lambda: env_bool("RAG_CATALOG", True))
     # контекст второй попытки, если первая генерация не удалась
@@ -95,7 +95,7 @@ class Settings:
     )
     # --- декомпозиция: планировщик делит вопрос на подвопросы; один — прежний путь,
     # несколько — свой поиск и ответ на каждый, затем сборка; любой сбой — прежний путь ---
-    decompose: bool = field(default_factory=lambda: env_bool("RAG_DECOMPOSE", False))
+    decompose: bool = field(default_factory=lambda: env_bool("RAG_DECOMPOSE", True))
     decompose_max_parts: int = field(default_factory=lambda: env_int("RAG_DECOMPOSE_MAX_PARTS", 4, 2, 8))
     # фрагментов и символов контекста на один подвопрос — как у обычного вопроса: при 6 / 12 000
     # подвопросу не хватало пунктов (t16: без п. 2.3 модель вывела неверный порог)
