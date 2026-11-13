@@ -89,16 +89,27 @@ class LLMClient:
                 time.sleep(delay)
         raise LLMError(f"{path}: исчерпаны повторы") from last_error
 
-    def chat(self, messages: list[dict], model: str, temperature: float = 0.0, max_tokens: int = 1024) -> str:
+    def chat(
+        self,
+        messages: list[dict],
+        model: str,
+        temperature: float = 0.0,
+        max_tokens: int = 1024,
+        *,
+        extra: dict | None = None,
+    ) -> str:
+        """extra — доп. параметры только этого вызова (например, reasoning_effort для проверяющего);
+        они перекрывают общие chat_extra и так же отключаются навсегда, если прокси их не принимает."""
         payload = {"model": model, "messages": messages, "temperature": temperature, "max_tokens": max_tokens}
-        if self.chat_extra and not self.chat_extra_rejected:
+        extras = {**self.chat_extra, **(extra or {})}
+        if extras and not self.chat_extra_rejected:
             try:
-                result = self._post("/chat/completions", "chat", {**payload, **self.chat_extra})
+                result = self._post("/chat/completions", "chat", {**payload, **extras})
             except LLMError as exc:
-                if exc.status != 400:
+                if exc.status not in (400, 422):
                     raise
                 self.chat_extra_rejected = True
-                print(f"Прокси не принял {sorted(self.chat_extra)} ({exc}); дальше без них", file=sys.stderr)
+                print(f"Прокси не принял {sorted(extras)} ({exc}); дальше без них", file=sys.stderr)
                 result = self._post("/chat/completions", "chat", payload)
         else:
             result = self._post("/chat/completions", "chat", payload)
