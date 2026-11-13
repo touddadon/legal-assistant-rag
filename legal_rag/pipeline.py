@@ -211,8 +211,8 @@ class RAGPipeline:
                 build_planner_messages(question, self.catalog, s.decompose_max_parts),
                 s.model, s.temperature, s.planner_max_tokens, extra=extra,
             )
-        except LLMError as exc:
-            print(f"Планировщик не ответил: {exc}", file=sys.stderr, flush=True)
+        except Exception as exc:  # noqa: BLE001 — сбой планировщика любого рода: отвечаем прежним путём
+            print(f"Планировщик не ответил: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
             return None
         return parse_plan(raw, s.decompose_max_parts)
 

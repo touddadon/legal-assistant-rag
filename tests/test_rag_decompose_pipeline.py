@@ -93,6 +93,7 @@ def test_failures_fall_back_to_the_old_path(tmp_path, monkeypatch):
     for client, stat in (
         (ScriptedClient(plan=LLMError("тайм-аут")), "plan_failed"),
         (ScriptedClient(plan="не JSON"), "plan_failed"),
+        (ScriptedClient(plan=RuntimeError("что угодно")), "plan_failed"),
         (ScriptedClient(subs=(SUB1, LLMError("тайм-аут"))), "fallback"),
         (ScriptedClient(compose=LLMError("тайм-аут")), "fallback"),
     ):
