@@ -116,6 +116,7 @@ python solution.py --data-dir path/to/data --sample 4 --output /tmp/submission.c
 | `RAG_RERANK`, `RAG_RERANK_POOL`, `RAG_RERANK_TOP_N` | реранкер `RERANKER_MODEL`: `POOL` лучших фрагментов после RRF -> реранкер -> `TOP_N` в контекст (вместо `RAG_TOP_K`); на старте проба идентификатора, после 3 сбоев подряд — порядок RRF | `0`, `50`, `6` |
 | `RAG_RERANK_PIECE_CHARS` | реранкер оценивает куски фрагмента до стольких символов (по предложениям, с шапкой документа и раздела); оценка фрагмента — лучший кусок, в контекст идёт фрагмент целиком; `0` — фрагменты целиком | `0` |
 | `RAG_RERANK_TIMEOUT`, `RAG_RERANKER_FALLBACKS` | тайм-аут вызова реранкера; запасные идентификаторы, если прокси не принял `RERANKER_MODEL` | `30`, `qwen/qwen3-reranker-8b,Qwen/Qwen3-Reranker-8B` |
+| `RAG_MIN_MAX_TOKENS` | нижний порог `max_tokens` поверх `MAX_TOKENS` платформы (рассуждение модели тратит тот же лимит); `0` — как у платформы | `4096` |
 | `RAG_REASONING_EFFORT` | `reasoning_effort` для модели (`low`, `medium`, ...); при 400 от прокси отключается | пусто, не отправляется |
 | `RAG_TIME_BUDGET_SEC` | после этого времени новые вопросы получают заглушку | `1020` |
 | `RAG_REQUEST_TIMEOUT`, `RAG_MAX_RETRIES` | тайм-аут и число повторов одного запроса | `120`, `4` |

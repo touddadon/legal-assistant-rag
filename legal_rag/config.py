@@ -50,7 +50,11 @@ class Settings:
     emb_model: str = field(default_factory=lambda: env("EMB_MODEL", default="baai/bge-m3"))
     reranker_model: str = field(default_factory=lambda: env("RERANKER_MODEL", default="cohere/rerank-5-fast"))
     temperature: float = field(default_factory=lambda: env_float("TEMPERATURE", 0.0, 0.0, 2.0))
-    max_tokens: int = field(default_factory=lambda: env_int("MAX_TOKENS", 1024, 128, 8192))
+    # Модель рассуждает, и рассуждение тратит тот же max_tokens: при 1024 ответ бывает пустым или обрезанным.
+    # Поэтому берём не меньше RAG_MIN_MAX_TOKENS (0 — значение MAX_TOKENS платформы как есть).
+    max_tokens: int = field(
+        default_factory=lambda: max(env_int("MAX_TOKENS", 1024, 128, 8192), env_int("RAG_MIN_MAX_TOKENS", 4096, 0, 32768))
+    )
     max_workers: int = field(default_factory=lambda: env_int("MAX_WORKERS", 4, 1, 16))
 
     # --- ручки для абляций ---
