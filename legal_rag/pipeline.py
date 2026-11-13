@@ -195,7 +195,7 @@ class RAGPipeline:
         ]
         for name, context, max_tokens in attempts:
             try:
-                answer = self.client.chat(build_messages(question, context, catalog=self.catalog), s.model, s.temperature, max_tokens)
+                answer = self.client.chat(build_messages(question, context, catalog=self.catalog, no_memory_acts=s.no_memory_acts), s.model, s.temperature, max_tokens)
                 self._count(name)
                 return clean_answer(answer)
             except LLMError as exc:

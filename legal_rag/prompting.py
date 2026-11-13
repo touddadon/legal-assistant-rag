@@ -83,6 +83,20 @@ SYSTEM_PROMPT = """
   достаточного подтверждения».
 """
 
+# RAG_NO_MEMORY_ACTS: правило 17 — не называть по памяти акты и статьи, которых нет в базе.
+# Самая частая выдумка у судьи bench: «в базе нет 255-ФЗ», «ст. 333.21 НК РФ в перечне отсутствует».
+NO_MEMORY_ACTS_RULE = """17. Называй только те законы, кодексы, статьи, пункты и номера федеральных законов, которые есть
+    в приведённых документах или в перечне базы знаний. Не называй по памяти акты и статьи, которых
+    в базе нет, — даже чтобы сказать, что их нет, и даже в отказе или в скобках «например». Вместо
+    «в базе нет ст. 196 ГК РФ» пиши «в базе знаний нет нормы о сроке исковой давности»."""
+SYSTEM_PROMPT_NO_MEMORY_ACTS = SYSTEM_PROMPT.replace(
+    "    норму или пункт документа из базы, которые это запрещают, если они есть.\n",
+    "    норму или пункт документа из базы, которые это запрещают, если они есть.\n" + NO_MEMORY_ACTS_RULE + "\n",
+    1,
+)
+assert SYSTEM_PROMPT_NO_MEMORY_ACTS != SYSTEM_PROMPT
+
+
 FALLBACK_ANSWER = (
     "В предоставленной базе знаний не удалось найти сведения для ответа на этот вопрос, "
     "поэтому дать обоснованный ответ по документам нельзя."
@@ -204,7 +218,9 @@ def build_catalog(docs: dict[int, KBDocument] | list[KBDocument]) -> str:
     return "\n".join(sections)
 
 
-def build_messages(question: str, context: str, today: date | None = None, catalog: str = "") -> list[dict]:
+def build_messages(
+    question: str, context: str, today: date | None = None, catalog: str = "", no_memory_acts: bool = False
+) -> list[dict]:
     today = today or date.today()
     catalog_part = f"Перечень всех документов базы знаний:\n{catalog}\n\n{CATALOG_NOTE}\n\n" if catalog else ""
     user = (
@@ -213,7 +229,8 @@ def build_messages(question: str, context: str, today: date | None = None, catal
         f"Документы из базы знаний:\n\n{context}\n\n"
         f"Вопрос:\n{question}"
     )
-    return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
+    system = SYSTEM_PROMPT_NO_MEMORY_ACTS if no_memory_acts else SYSTEM_PROMPT
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
 def extractive_answer(question: str, hits: list[Hit], docs: dict[int, KBDocument], max_chars: int = 600) -> str:

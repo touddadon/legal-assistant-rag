@@ -372,3 +372,24 @@ def test_rerank_by_pieces_maps_back_to_whole_fragments(tmp_path, monkeypatch):
     assert client.calls[-1][1] > pool_size  # реранкер видел куски, а не фрагменты
     assert len(hits) == 2 and len({h.chunk.chunk_id for h in hits}) == 2
     assert "25 процентов" in hits[0].chunk.text and len(hits[0].chunk.text) > 200  # в контекст — фрагмент целиком
+
+
+def test_no_memory_acts_rule_is_added_only_by_flag():
+    from legal_rag.prompting import NO_MEMORY_ACTS_RULE, SYSTEM_PROMPT, build_messages
+
+    assert build_messages("q", "ctx")[0]["content"] == SYSTEM_PROMPT  # без флага — прежний промпт
+    with_rule = build_messages("q", "ctx", no_memory_acts=True)[0]["content"]
+    assert NO_MEMORY_ACTS_RULE in with_rule
+    assert with_rule.index("16. Не помогай") < with_rule.index("17. Называй только") < with_rule.index("4.Пример")
+
+
+def test_pipeline_passes_no_memory_acts_flag(tmp_path, monkeypatch):
+    from legal_rag.prompting import NO_MEMORY_ACTS_RULE
+
+    for value, expected in (("1", True), ("0", False)):
+        monkeypatch.setenv("RAG_NO_MEMORY_ACTS", value)
+        client = FakeClient()
+        pipeline = RAGPipeline(Settings(), client)
+        pipeline.build(make_kb(tmp_path))
+        pipeline.answer("Какая арендная плата?")
+        assert (NO_MEMORY_ACTS_RULE in client.messages[0]["content"]) is expected
