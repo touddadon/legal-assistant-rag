@@ -244,3 +244,15 @@ def test_decomposed_parts_and_composer_get_dates(tmp_path, monkeypatch):
     assert "Дата, на которую задан вопрос: май 2025" in sub_user and "Даты: на май 2025" in sub_user
     assert "«Сейчас», «действующий»" in client.calls[1][1][0]["content"]  # правило о датах у подвопроса
     assert "«Сейчас», «действующий»" in client.calls[-1][1][0]["content"]  # и у сборщика
+
+
+def test_parts_and_composer_get_no_memory_acts_rule(tmp_path, monkeypatch):
+    from legal_rag.prompting import NO_MEMORY_ACTS_RULE
+
+    client = ScriptedClient()
+    run(tmp_path, monkeypatch, client, RAG_NO_MEMORY_ACTS=1, RAG_DECOMPOSE_CHECK=0)
+    assert NO_MEMORY_ACTS_RULE in client.calls[1][1][0]["content"]  # подвопрос
+    assert NO_MEMORY_ACTS_RULE in client.calls[-1][1][0]["content"]  # сборщик
+    client = ScriptedClient()
+    run(tmp_path, monkeypatch, client, RAG_NO_MEMORY_ACTS=0, RAG_DECOMPOSE_CHECK=0)
+    assert NO_MEMORY_ACTS_RULE not in client.calls[-1][1][0]["content"]

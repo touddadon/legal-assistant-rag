@@ -24,11 +24,11 @@ from .decompose import (
     parse_sub_answer,
     with_previous,
 )
-from .dates import DATE_RULE, document_note, question_period
+from .dates import document_note, question_period
 from .kb import load_documents
 from .llm import LLMClient, LLMError
 from .metadata import related_documents
-from .prompting import FALLBACK_ANSWER, SYSTEM_PROMPT, build_catalog, build_context, build_messages, extractive_answer
+from .prompting import FALLBACK_ANSWER, build_catalog, build_context, build_messages, extractive_answer, system_prompt
 from .retrieval import Hit, HybridRetriever
 
 MAX_ANSWER_CHARS = 10_000
@@ -268,14 +268,15 @@ class RAGPipeline:
             context = self.context(hits, max_chars=s.decompose_context_chars, notes=notes) if hits else ""
             contexts.append(context)
             messages = build_messages(
-                text, context, catalog=self.catalog, date_rule=s.date_notes, period_label=period_label
+                text, context, catalog=self.catalog, date_rule=s.date_notes, period_label=period_label,
+                no_memory_acts=s.no_memory_acts,
             )
             messages[-1]["content"] += SUB_ANSWER_INSTRUCTION
             previous = parse_sub_answer(self.client.chat(messages, s.model, s.temperature, s.max_tokens))
             if s.decompose_check and context:
                 previous = self._checked(previous, messages, context)
             parts.append((sub.text, previous))
-        system = SYSTEM_PROMPT + DATE_RULE.format(today=date.today().strftime("%d.%m.%Y")) if s.date_notes else SYSTEM_PROMPT
+        system = system_prompt(s.no_memory_acts, s.date_notes)
         composed = self.client.chat(
             build_compose_messages(system, question, parts, catalog=self.catalog), s.model, s.temperature, s.max_tokens
         )
