@@ -50,6 +50,7 @@ class ScriptedClient:
         self.verdicts = list(verdicts)
         self.deadline = deadline
         self.calls = []  # ("gen" | "verify", messages)
+        self.tokens = []  # ("gen" | "verify", max_tokens)
 
     def embed(self, texts, model):
         raise LLMError("нет эмбеддера")
@@ -57,6 +58,7 @@ class ScriptedClient:
     def chat(self, messages, model, temperature, max_tokens):
         kind = "verify" if messages[0]["content"] == VERIFY_PROMPT else "gen"
         self.calls.append((kind, messages))
+        self.tokens.append((kind, max_tokens))
         item = (self.verdicts if kind == "verify" else self.answers).pop(0)
         if isinstance(item, Exception):
             raise item
@@ -139,3 +141,9 @@ def test_verification_off_by_flag(tmp_path, monkeypatch):
     client = ScriptedClient(["черновик"], [])
     pipeline, answer = run(tmp_path, monkeypatch, client, RAG_VERIFY=0)
     assert answer == "черновик" and [k for k, _ in client.calls] == ["gen"]
+
+
+def test_verifier_has_its_own_token_limit(tmp_path, monkeypatch):
+    client = ScriptedClient(["450 000 рублей (п. 1.1)."], [OK])
+    run(tmp_path, monkeypatch, client, MAX_TOKENS=1024, RAG_MIN_MAX_TOKENS=0, RAG_VERIFY_MAX_TOKENS=8192)
+    assert client.tokens == [("gen", 1024), ("verify", 8192)]

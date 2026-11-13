@@ -95,6 +95,8 @@ class Settings:
     # последняя доработка отдаётся без проверки
     verify: bool = field(default_factory=lambda: env_bool("RAG_VERIFY", False))
     verify_max_revisions: int = field(default_factory=lambda: env_int("RAG_VERIFY_MAX_REVISIONS", 2, 1, 5))
+    # лимит токенов проверяющего: он рассуждает над всем контекстом, при 4096 ответ бывал пустым
+    verify_max_tokens: int = field(default_factory=lambda: env_int("RAG_VERIFY_MAX_TOKENS", 8192, 256, 32768))
     # не начинать новые шаги проверки, если до дедлайна прогона осталось меньше стольких секунд
     verify_reserve_sec: int = field(default_factory=lambda: env_int("RAG_VERIFY_RESERVE_SEC", 300, 0, 3600))
     # Передаётся как reasoning_effort (low/medium/high/...); пусто — параметр не отправляется.

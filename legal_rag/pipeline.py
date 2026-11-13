@@ -230,7 +230,7 @@ class RAGPipeline:
                 return answer
             try:
                 raw = self.client.chat(
-                    build_verify_messages(question, context, answer, self.catalog), s.model, s.temperature, s.max_tokens
+                    build_verify_messages(question, context, answer, self.catalog), s.model, s.temperature, s.verify_max_tokens
                 )
             except LLMError as exc:
                 print(f"Проверка ответа не удалась: {exc}", file=sys.stderr, flush=True)
