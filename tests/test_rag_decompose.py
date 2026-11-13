@@ -46,3 +46,10 @@ def test_parse_plan(text, expected):
 )
 def test_parse_plan_rejects_bad_plans(text):
     assert parse_plan(text, max_parts=4) is None
+
+
+def test_compose_instruction_forbids_sources_line_and_limits_length():
+    from legal_rag.decompose import COMPOSE_INSTRUCTION
+
+    assert "«Источники: …»" in COMPOSE_INSTRUCTION and "отдельной строки" in COMPOSE_INSTRUCTION
+    assert "Не длиннее 120 слов" in COMPOSE_INSTRUCTION
