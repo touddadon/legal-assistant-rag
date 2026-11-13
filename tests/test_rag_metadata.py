@@ -1,5 +1,5 @@
 from legal_rag.kb import KBDocument
-from legal_rag.metadata import CORPORATE, LAW, normalize_date, parse_metadata, sentence_case
+from legal_rag.metadata import CORPORATE, LAW, DocMeta, normalize_date, parse_metadata, related_documents, sentence_case
 
 CONTRACT = """ДОГОВОР ПОСТАВКИ № П-17/2024
 г. Москва — 12 февраля 2024 г.
@@ -104,3 +104,16 @@ def test_helpers():
     assert normalize_date("г. Химки — 1 августа 2024 г.") == "01.08.2024"
     assert normalize_date("от 3.9.2024") == "03.09.2024"
     assert sentence_case("СЛУЖЕБНАЯ ЗАПИСКА ООО «МЕРИДИАН»") == "Служебная записка ООО «МЕРИДИАН»"
+
+
+def test_related_documents_link_addenda_and_editions_only():
+    metas = {
+        0: DocMeta(CORPORATE, kind="Договор поставки", number="П-17/2024"),
+        1: DocMeta(CORPORATE, kind="Дополнительное соглашение", number="1", parent="договору поставки № П-17/2024"),
+        2: DocMeta(CORPORATE, kind="Договор поставки", number="ПТ-05/2023"),
+        3: DocMeta(CORPORATE, kind="Регламент согласования, ред.", lost_force=True),
+        4: DocMeta(CORPORATE, kind="Регламент согласования, ред."),
+        5: DocMeta(LAW, kind="Статья закона"),
+        6: DocMeta(LAW, kind="Статья закона"),
+    }
+    assert related_documents(metas) == {0: [1], 1: [0], 3: [4], 4: [3]}

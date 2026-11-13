@@ -335,3 +335,17 @@ def test_rerank_with_per_doc_cap_keeps_other_documents(tmp_path, monkeypatch):
     hits = pipeline.retrieve("налог прибыль ставка арендная плата")
     assert len(hits) == 3  # 2 от статьи + единственный фрагмент договора
     assert {h.chunk.doc_id for h in hits} == {0, 1}
+
+
+def test_related_doc_follows_found_doc_whole():
+    addendum = KBDocument(2, "c.txt", "документы / Доп соглашение", "Дополнительное соглашение № 1 к договору аренды № А-1\n1. Плата 500 000 рублей.")
+    docs = {d.doc_id: d for d in (SMALL, BIG, addendum)}
+    r = HybridRetriever(chunk_documents([SMALL, BIG]), [SMALL, BIG])
+    hits = r.search("арендная плата", 1)
+    plain = build_context(hits, docs, mode="chunks")
+    assert "500 000" not in plain
+    context = build_context(hits, docs, mode="chunks", related={0: [2], 2: [0]})
+    assert context.index("Арендная плата 450 000") < context.index("Плата 500 000")  # сразу после договора
+    assert "Документ 2" in context
+    too_long = build_context(hits, docs, mode="chunks", full_doc_max_chars=10, related={0: [2]})
+    assert "500 000" not in too_long  # связанный документ только целиком, длинный — не добавляется

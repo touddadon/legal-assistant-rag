@@ -122,6 +122,7 @@ def build_context(
     meta_headers: bool = True,
     corporate_full: bool = False,
     corporate_max_chars: int = 40000,
+    related: dict[int, list[int]] | None = None,
 ) -> str:
     """Группирует найденные фрагменты по документам в порядке релевантности.
 
@@ -133,6 +134,8 @@ def build_context(
     сначала найденные в порядке релевантности, затем остальные. У них свой бюджет
     corporate_max_chars, бюджет max_chars остаётся за нормами. Документ, не влезший в свой бюджет,
     обрабатывается как обычный (если найден поиском) или пропускается.
+    related: связанные документы (доп. соглашения, другие редакции) идут сразу после найденного
+    документа целиком, если не длиннее full_doc_max_chars, — из общего бюджета max_chars.
     """
     order: list[int] = []
     by_doc: dict[int, list[Chunk]] = {}
@@ -141,6 +144,14 @@ def build_context(
             order.append(hit.chunk.doc_id)
             by_doc[hit.chunk.doc_id] = []
         by_doc[hit.chunk.doc_id].append(hit.chunk)
+    if related:
+        expanded: list[int] = []
+        for doc_id in order:
+            expanded.append(doc_id)
+            for other in related.get(doc_id, []):
+                if other not in by_doc and other not in expanded and len(docs[other].text) <= full_doc_max_chars:
+                    expanded.append(other)
+        order = expanded
     corporate = [i for i in sorted(docs) if docs[i].meta.category == CORPORATE] if corporate_full else []
     order += [i for i in corporate if i not in by_doc]
     corporate_set = set(corporate)
@@ -158,7 +169,7 @@ def build_context(
                 continue
             if doc_id not in by_doc:
                 continue
-        if mode == "docs" and len(doc.text) <= full_doc_max_chars:
+        if doc_id not in by_doc or mode == "docs" and len(doc.text) <= full_doc_max_chars:
             body = doc.text
         else:
             body = _fragments(doc, by_doc[doc_id])

@@ -12,6 +12,7 @@ from .chunking import chunk_documents, chunk_search_text
 from .config import Settings
 from .kb import load_documents
 from .llm import LLMClient, LLMError
+from .metadata import related_documents
 from .prompting import FALLBACK_ANSWER, build_catalog, build_context, build_messages, extractive_answer
 from .retrieval import Hit, HybridRetriever
 
@@ -54,6 +55,7 @@ class RAGPipeline:
         self.client = client
         self.retriever: HybridRetriever | None = None
         self.catalog = ""  # перечень всех документов базы для промпта (RAG_CATALOG)
+        self.related: dict[int, list[int]] = {}  # связанные документы компании (RAG_RELATED_DOCS)
         self.outcomes: Counter[str] = Counter()  # как получен ответ: full / small / extractive / empty
         self.rerank_stats: Counter[str] = Counter()  # ok / failed / skipped
         self.reranker_model = settings.reranker_model
@@ -73,6 +75,7 @@ class RAGPipeline:
             embed = lambda texts: self.client.embed(texts, self.settings.emb_model)  # noqa: E731
         self.retriever = HybridRetriever(chunks, docs, embed=embed, pool=max(50, self.settings.rerank_pool))
         self.catalog = build_catalog(docs) if self.settings.catalog else ""
+        self.related = related_documents({d.doc_id: d.meta for d in docs}) if self.settings.related_docs else {}
         self._probe_reranker()
         print(
             f"База знаний: {len(docs)} документов, {len(chunks)} фрагментов, "
@@ -163,6 +166,7 @@ class RAGPipeline:
             s.meta_headers,
             corporate_full=s.corporate_full,
             corporate_max_chars=s.corporate_max_chars,
+            related=self.related,
         )
 
     def answer(self, question: str) -> str:

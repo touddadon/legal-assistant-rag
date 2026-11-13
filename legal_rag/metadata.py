@@ -226,3 +226,20 @@ def parse_metadata(name: str, text: str) -> DocMeta:
     else:
         parse_corporate(meta, rest, text)
     return meta
+
+
+def related_documents(metas: dict[int, DocMeta]) -> dict[int, list[int]]:
+    """Связанные документы компании: договор <-> доп. соглашения и приложения к нему (по номеру в parent),
+    редакции одного документа (одинаковые вид и номер, в том числе оба без номера: две редакции регламента).
+    Разные договоры одного вида с разными номерами не связаны."""
+    corporate = {i: m for i, m in metas.items() if m.category == CORPORATE}
+    related: dict[int, list[int]] = {i: [] for i in corporate}
+    for i, a in corporate.items():
+        for j, b in corporate.items():
+            if i == j:
+                continue
+            child = bool(b.number) and a.parent.endswith(f"№ {b.number}") or bool(a.number) and b.parent.endswith(f"№ {a.number}")
+            edition = bool(a.kind) and a.kind == b.kind and a.number == b.number and not a.parent and not b.parent
+            if child or edition:
+                related[i].append(j)
+    return {i: js for i, js in related.items() if js}
