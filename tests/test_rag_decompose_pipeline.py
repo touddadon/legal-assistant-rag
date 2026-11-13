@@ -195,3 +195,16 @@ def test_describe_problems_explains_each_reference():
     text = describe_problems(["255-ФЗ", "п. 3.1 (П-17/2024)"])
     assert "- 255-ФЗ: нет ни в приведённых документах, ни в перечне базы знаний" in text
     assert "- п. 3.1: в тексте документа П-17/2024 такого пункта нет (возможно, он из другого документа)" in text
+
+
+def test_composed_answer_with_invented_reference_falls_back(tmp_path, monkeypatch):
+    client = ScriptedClient(compose="Плата 450 000 рублей (п. 1.1), ночью — по ст. 196 ГК РФ.")
+    pipeline, answer = run(tmp_path, monkeypatch, client)
+    assert answer == "Ответ целиком." and client.kinds()[-2:] == ["compose", "single"]
+    assert pipeline.decompose_stats["compose_unsupported"] == 1 and pipeline.decompose_stats["fallback"] == 1
+
+
+def test_composed_answer_with_known_references_is_kept(tmp_path, monkeypatch):
+    client = ScriptedClient(compose="Плата 450 000 рублей (договор аренды № А-1, п. 1.1).")
+    pipeline, answer = run(tmp_path, monkeypatch, client)
+    assert answer == "Плата 450 000 рублей (договор аренды № А-1, п. 1.1)." and "compose_unsupported" not in pipeline.decompose_stats

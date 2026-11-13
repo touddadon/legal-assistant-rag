@@ -72,7 +72,7 @@ class RAGPipeline:
         self.outcomes: Counter[str] = Counter()  # как получен ответ: full / small / extractive / empty
         self.rerank_stats: Counter[str] = Counter()  # ok / failed / skipped
         # декомпозиция: single / multi / plan_failed / fallback / no_time; ссылки подответов:
-        # cite_ok / cite_fixed / cite_unverified
+        # cite_ok / cite_fixed / cite_unverified; итог сборщика со ссылкой не из документов: compose_unsupported
         self.decompose_stats: Counter[str] = Counter()
         self.reranker_model = settings.reranker_model
         self.rerank_on = settings.rerank
@@ -247,11 +247,13 @@ class RAGPipeline:
         s = self.settings
         assert self.retriever is not None
         parts: list[tuple[str, SubAnswer]] = []
+        contexts: list[str] = []
         previous: SubAnswer | None = None
         for sub in subs:
             text = with_previous(sub, previous)
             hits = self.retrieve(text, keep=s.decompose_top_n)
             context = self.context(hits, max_chars=s.decompose_context_chars) if hits else ""
+            contexts.append(context)
             messages = build_messages(text, context, catalog=self.catalog)
             messages[-1]["content"] += SUB_ANSWER_INSTRUCTION
             previous = parse_sub_answer(self.client.chat(messages, s.model, s.temperature, s.max_tokens))
@@ -261,6 +263,12 @@ class RAGPipeline:
         composed = self.client.chat(
             build_compose_messages(SYSTEM_PROMPT, question, parts, catalog=self.catalog), s.model, s.temperature, s.max_tokens
         )
+        if s.decompose_check:
+            # сборщик мог добавить или исказить ссылку: проверяем по контекстам всех частей
+            missing = find_unsupported(SubAnswer(composed), "\n\n".join(contexts), self.catalog)
+            if missing:
+                self._decompose_stat("compose_unsupported")
+                raise ValueError(f"в ответе сборщика ссылки не из документов: {', '.join(missing)}")
         return clean_answer(composed)
 
     def _checked(self, sub: SubAnswer, messages: list[dict], context: str) -> SubAnswer:
