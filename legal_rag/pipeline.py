@@ -24,7 +24,7 @@ from .decompose import (
     parse_sub_answer,
     with_previous,
 )
-from .dates import document_note, question_period
+from .dates import DATE_RULE, document_note, question_period
 from .kb import load_documents
 from .llm import LLMClient, LLMError
 from .metadata import related_documents
@@ -257,22 +257,27 @@ class RAGPipeline:
         Любой сбой — наружу, вызывающий ответит прежним путём."""
         s = self.settings
         assert self.retriever is not None
+        # дата и пометки — по исходному вопросу: в подвопросе дата может потеряться
+        period_label, notes = self.date_notes(question) if s.date_notes else ("", {})
         parts: list[tuple[str, SubAnswer]] = []
         contexts: list[str] = []
         previous: SubAnswer | None = None
         for sub in subs:
             text = with_previous(sub, previous)
             hits = self.retrieve(text, keep=s.decompose_top_n)
-            context = self.context(hits, max_chars=s.decompose_context_chars) if hits else ""
+            context = self.context(hits, max_chars=s.decompose_context_chars, notes=notes) if hits else ""
             contexts.append(context)
-            messages = build_messages(text, context, catalog=self.catalog)
+            messages = build_messages(
+                text, context, catalog=self.catalog, date_rule=s.date_notes, period_label=period_label
+            )
             messages[-1]["content"] += SUB_ANSWER_INSTRUCTION
             previous = parse_sub_answer(self.client.chat(messages, s.model, s.temperature, s.max_tokens))
             if s.decompose_check and context:
                 previous = self._checked(previous, messages, context)
             parts.append((sub.text, previous))
+        system = SYSTEM_PROMPT + DATE_RULE.format(today=date.today().strftime("%d.%m.%Y")) if s.date_notes else SYSTEM_PROMPT
         composed = self.client.chat(
-            build_compose_messages(SYSTEM_PROMPT, question, parts, catalog=self.catalog), s.model, s.temperature, s.max_tokens
+            build_compose_messages(system, question, parts, catalog=self.catalog), s.model, s.temperature, s.max_tokens
         )
         if s.decompose_check:
             # сборщик мог добавить или исказить ссылку: проверяем по контекстам всех частей

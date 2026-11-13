@@ -220,3 +220,26 @@ def test_catalog_documents_may_be_mentioned_and_chapters_are_checked():
     assert check("25% (НК РФ, ст. 284, п. 1)") == []
     assert check("25% (глава 25 НК РФ, ст. 284)") == ["глава 25"]
     assert check("по договору № П-17/2024") == ["№ П-17/2024"]  # нет ни в контексте, ни в перечне
+
+
+def test_decomposed_parts_and_composer_get_dates(tmp_path, monkeypatch):
+    client = ScriptedClient()
+    kb = tmp_path / "kb.zip"
+    with zipfile.ZipFile(kb, "w") as archive:
+        archive.writestr(
+            "документы__Регламент ред 2023.txt",
+            "РЕДАКЦИЯ УТРАТИЛА СИЛУ с 01.03.2025\nРЕГЛАМЕНТ СОГЛАСОВАНИЯ ДОГОВОРОВ\nРедакция от 10.01.2023\n"
+            "2.3. Договоры свыше 1 000 000 рублей согласуются с финансовым директором.\n"
+            "1.1. Арендная плата 450 000 рублей. Доступ круглосуточно.",
+        )
+    monkeypatch.setenv("RAG_DECOMPOSE", "1")
+    monkeypatch.setenv("RAG_DATE_NOTES", "1")
+    monkeypatch.setenv("RAG_RERANK", "0")
+    monkeypatch.setenv("RAG_DECOMPOSE_CHECK", "0")
+    pipeline = RAGPipeline(Settings(), client)
+    pipeline.build(kb)
+    pipeline.answer("В мае 2025 года какая арендная плата и пускают ли ночью?")
+    sub_user = client.calls[1][1][-1]["content"]
+    assert "Дата, на которую задан вопрос: май 2025" in sub_user and "Даты: на май 2025" in sub_user
+    assert "«Сейчас», «действующий»" in client.calls[1][1][0]["content"]  # правило о датах у подвопроса
+    assert "«Сейчас», «действующий»" in client.calls[-1][1][0]["content"]  # и у сборщика
