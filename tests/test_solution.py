@@ -50,7 +50,7 @@ def no_reranker(self, *args, **kwargs):
 
 
 def test_solution_end_to_end_with_fake_llm(data_dir, tmp_path, monkeypatch):
-    def fake_chat(self, messages, model, temperature, max_tokens):
+    def fake_chat(self, messages, model, temperature, max_tokens, extra=None):
         if "кавычки" in messages[1]["content"]:
             raise RuntimeError("модель упала")
         return "Арендная плата — 450 000 рублей (п. 1.1)."
@@ -69,7 +69,7 @@ def test_solution_end_to_end_with_fake_llm(data_dir, tmp_path, monkeypatch):
 
 
 def test_sample_is_reproducible(data_dir, tmp_path, monkeypatch):
-    monkeypatch.setattr(solution.LLMClient, "chat", lambda self, *a: "ok")
+    monkeypatch.setattr(solution.LLMClient, "chat", lambda self, *a, **k: "ok")
     monkeypatch.setattr(solution.LLMClient, "embed", lambda self, texts, model: (_ for _ in ()).throw(RuntimeError("no")))
     monkeypatch.setattr(solution.LLMClient, "rerank", no_reranker)
     monkeypatch.setenv("LLM_BASE_URL", "http://fake/v1")

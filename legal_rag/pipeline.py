@@ -228,9 +228,12 @@ class RAGPipeline:
             if not self._time_for_verify():
                 self._verify_stat("no_time")
                 return answer
+            effort = s.verify_reasoning_effort
+            extra = {"reasoning_effort": effort} if effort and effort != "default" else None
             try:
                 raw = self.client.chat(
-                    build_verify_messages(question, context, answer, self.catalog), s.model, s.temperature, s.verify_max_tokens
+                    build_verify_messages(question, context, answer, self.catalog),
+                    s.model, s.temperature, s.verify_max_tokens, extra=extra,
                 )
             except LLMError as exc:
                 print(f"Проверка ответа не удалась: {exc}", file=sys.stderr, flush=True)

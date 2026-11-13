@@ -97,6 +97,9 @@ class Settings:
     verify_max_revisions: int = field(default_factory=lambda: env_int("RAG_VERIFY_MAX_REVISIONS", 2, 1, 5))
     # лимит токенов проверяющего: он рассуждает над всем контекстом, при 4096 ответ бывал пустым
     verify_max_tokens: int = field(default_factory=lambda: env_int("RAG_VERIFY_MAX_TOKENS", 8192, 256, 32768))
+    # reasoning_effort только для вызовов проверяющего (default — не отправлять, как у генерации);
+    # прокси не принял — дальше не отправляется
+    verify_reasoning_effort: str = field(default_factory=lambda: env("RAG_VERIFY_REASONING_EFFORT", default="low"))
     # не начинать новые шаги проверки, если до дедлайна прогона осталось меньше стольких секунд
     verify_reserve_sec: int = field(default_factory=lambda: env_int("RAG_VERIFY_RESERVE_SEC", 300, 0, 3600))
     # Передаётся как reasoning_effort (low/medium/high/...); пусто — параметр не отправляется.
@@ -108,6 +111,12 @@ class Settings:
     request_timeout: float = field(default_factory=lambda: env_float("RAG_REQUEST_TIMEOUT", 120.0, 1.0, 900.0))
     max_retries: int = field(default_factory=lambda: env_int("RAG_MAX_RETRIES", 4, 0, 10))
 
+    def _verify_summary(self) -> str:
+        if not self.verify:
+            return "off"
+        effort = self.verify_reasoning_effort or "default"
+        return f"{self.verify_max_revisions}/{self.verify_reserve_sec}s/{effort}"
+
     def summary(self) -> str:
         """Для лога: только несекретные параметры."""
         return (
@@ -117,5 +126,5 @@ class Settings:
             f"meta_headers={int(self.meta_headers)} corporate={int(self.corporate_full)}/{self.corporate_max_chars} catalog={int(self.catalog)} related={int(self.related_docs)} "
             f"workers={self.max_workers} temp={self.temperature} max_tokens={self.max_tokens} "
             f"reasoning_effort={self.reasoning_effort or 'default'} "
-            f"verify={f'{self.verify_max_revisions}/{self.verify_reserve_sec}s' if self.verify else 'off'}"
+            f"verify={self._verify_summary()}"
         )

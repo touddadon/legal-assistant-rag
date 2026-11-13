@@ -26,7 +26,7 @@ class FakeClient:
     def rerank(self, query, documents, model, top_n, timeout=None, max_retries=None):
         return list(reversed([(i, 1.0) for i in range(len(documents))]))[:top_n]
 
-    def chat(self, messages, model, temperature, max_tokens):
+    def chat(self, messages, model, temperature, max_tokens, extra=None):
         if self.fail_chat:
             raise LLMError("down")
         self.messages = messages
@@ -96,7 +96,7 @@ class FlakyClient(FakeClient):
         self.failures = failures
         self.calls = []
 
-    def chat(self, messages, model, temperature, max_tokens):
+    def chat(self, messages, model, temperature, max_tokens, extra=None):
         self.calls.append((len(messages[1]["content"]), max_tokens))
         if len(self.calls) <= self.failures:
             raise LLMError("HTTP 400: context too long", status=400)

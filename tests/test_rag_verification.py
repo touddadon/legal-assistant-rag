@@ -51,14 +51,16 @@ class ScriptedClient:
         self.deadline = deadline
         self.calls = []  # ("gen" | "verify", messages)
         self.tokens = []  # ("gen" | "verify", max_tokens)
+        self.extras = []  # ("gen" | "verify", extra)
 
     def embed(self, texts, model):
         raise LLMError("нет эмбеддера")
 
-    def chat(self, messages, model, temperature, max_tokens):
+    def chat(self, messages, model, temperature, max_tokens, extra=None):
         kind = "verify" if messages[0]["content"] == VERIFY_PROMPT else "gen"
         self.calls.append((kind, messages))
         self.tokens.append((kind, max_tokens))
+        self.extras.append((kind, extra))
         item = (self.verdicts if kind == "verify" else self.answers).pop(0)
         if isinstance(item, Exception):
             raise item
@@ -147,3 +149,12 @@ def test_verifier_has_its_own_token_limit(tmp_path, monkeypatch):
     client = ScriptedClient(["450 000 рублей (п. 1.1)."], [OK])
     run(tmp_path, monkeypatch, client, MAX_TOKENS=1024, RAG_MIN_MAX_TOKENS=0, RAG_VERIFY_MAX_TOKENS=8192)
     assert client.tokens == [("gen", 1024), ("verify", 8192)]
+
+
+def test_reasoning_effort_only_for_verifier(tmp_path, monkeypatch):
+    client = ScriptedClient(["v1", "v2"], [BAD])
+    run(tmp_path, monkeypatch, client, RAG_VERIFY_MAX_REVISIONS=1, RAG_VERIFY_REASONING_EFFORT="low")
+    assert client.extras == [("gen", None), ("verify", {"reasoning_effort": "low"}), ("gen", None)]
+    client = ScriptedClient(["v1"], [OK])
+    run(tmp_path, monkeypatch, client, RAG_VERIFY_REASONING_EFFORT="default")
+    assert client.extras == [("gen", None), ("verify", None)]
