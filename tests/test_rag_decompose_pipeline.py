@@ -28,8 +28,10 @@ class ScriptedClient:
         user = messages[-1]["content"]
         if messages[0]["content"].startswith(PLANNER_PROMPT[:30]):
             kind = "plan"
+        elif user.startswith("Проверка нашла в твоём ответе"):
+            kind = "retry"
         elif SUB_ANSWER_INSTRUCTION in user:
-            kind = "retry" if "В прошлом ответе на этот подвопрос" in user else "sub"
+            kind = "sub"
         elif COMPOSE_INSTRUCTION in user:
             kind = "compose"
         else:
@@ -130,8 +132,10 @@ def test_unsupported_citation_is_retried_once(tmp_path, monkeypatch):
     client = ScriptedClient(subs=(SUB1, BAD, GOOD))
     pipeline, answer = run(tmp_path, monkeypatch, client)
     assert client.kinds() == ["plan", "sub", "sub", "retry", "compose"]
-    retry = client.calls[3][1][-1]["content"]
-    assert "№ Б-9" in retry and "п. 7.4" in retry
+    retry = client.calls[3][1]
+    assert retry[-2]["role"] == "assistant" and "Ночью пускают (п. 7.4)." in retry[-2]["content"]  # модель видит черновик
+    assert "- № Б-9: нет ни в приведённых документах" in retry[-1]["content"] and "- п. 7.4" in retry[-1]["content"]
+    assert retry[:-2] == client.calls[2][1]  # продолжение того же диалога
     compose = client.calls[4][1][-1]["content"]
     assert "Доступ круглосуточно (п. 2.1)." in compose and "7.4" not in compose
     assert pipeline.decompose_stats == {"multi": 1, "cite_ok": 1, "cite_fixed": 1}
@@ -183,3 +187,11 @@ def test_find_unsupported_acts_codes_and_clause_in_own_document():
     assert check("x", ["договор № П-17/2024, п. 3.1"]) == ["п. 3.1 (П-17/2024)"]  # пункт есть, но в другом договоре
     assert check("x", ["НК РФ, ст. 164, п. 3"]) == []
     assert check("x", ["НК РФ, ст. 164, п. 6"]) == ["п. 6"]  # пункта нет во всём контексте — отмечен один раз
+
+
+def test_describe_problems_explains_each_reference():
+    from legal_rag.decompose import describe_problems
+
+    text = describe_problems(["255-ФЗ", "п. 3.1 (П-17/2024)"])
+    assert "- 255-ФЗ: нет ни в приведённых документах, ни в перечне базы знаний" in text
+    assert "- п. 3.1: в тексте документа П-17/2024 такого пункта нет (возможно, он из другого документа)" in text

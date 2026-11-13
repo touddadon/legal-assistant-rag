@@ -14,10 +14,10 @@ from .config import Settings
 from .decompose import (
     SubAnswer,
     SubQuestion,
-    RETRY_NOTE,
     SUB_ANSWER_INSTRUCTION,
     build_compose_messages,
     build_planner_messages,
+    build_retry_messages,
     find_unsupported,
     parse_plan,
     parse_sub_answer,
@@ -271,8 +271,7 @@ class RAGPipeline:
         if not missing:
             self._decompose_stat("cite_ok")
             return sub
-        retry = [dict(m) for m in messages]
-        retry[-1]["content"] += RETRY_NOTE.format(missing=", ".join(missing))
+        retry = build_retry_messages(messages, sub, missing)
         again = parse_sub_answer(self.client.chat(retry, s.model, s.temperature, s.max_tokens))
         if not find_unsupported(again, context, self.catalog):
             self._decompose_stat("cite_fixed")

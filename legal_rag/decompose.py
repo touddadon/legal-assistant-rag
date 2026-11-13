@@ -168,10 +168,34 @@ CITE_RE = re.compile(
 )
 
 RETRY_NOTE = (
-    "\n\nВ прошлом ответе на этот подвопрос были ссылки, которых нет в приведённых документах: {missing}. "
-    "Ответь заново: ссылайся только на документы и пункты, которые есть в тексте выше; если ответа в них нет — "
-    "так и скажи (status not_found)."
+    "Проверка нашла в твоём ответе ссылки, которых нет в приведённых документах:\n{problems}\n\n"
+    "Не называй законы, статьи, пункты и документы, которых нет в тексте документов выше, — даже чтобы сказать, "
+    "что их нет. Перепиши ответ на подвопрос: оставь только то, что подтверждается текстом документов, со ссылками "
+    "на них; если ответа в документах нет — так и скажи (status not_found). Верни тот же JSON."
 )
+
+
+def describe_problems(missing: list[str]) -> str:
+    """Список для повтора: что именно не так с каждой ссылкой."""
+    lines = []
+    for label in missing:
+        if label.endswith(")") and " (" in label:
+            clause, doc = label[:-1].split(" (", 1)
+            lines.append(f"- {clause}: в тексте документа {doc} такого пункта нет (возможно, он из другого документа)")
+        else:
+            lines.append(f"- {label}: нет ни в приведённых документах, ни в перечне базы знаний")
+    return "\n".join(lines)
+
+
+def build_retry_messages(messages: list[dict], previous: SubAnswer, missing: list[str]) -> list[dict]:
+    """Повтор продолжением диалога: черновик модели и разбор его ссылок."""
+    draft = json.dumps(
+        {"answer": previous.answer, "status": previous.status, "citations": previous.citations or []}, ensure_ascii=False
+    )
+    return messages + [
+        {"role": "assistant", "content": draft},
+        {"role": "user", "content": RETRY_NOTE.format(problems=describe_problems(missing))},
+    ]
 
 
 # акты и кодексы: номер федерального закона, сокращение кодекса, полное название кодекса
