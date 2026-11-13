@@ -161,5 +161,25 @@ def test_find_unsupported_examples():
     )
     assert find_unsupported(SubAnswer("450 000 рублей (договор № А-08/2024, п. 3.1)"), ctx) == []
     assert find_unsupported(SubAnswer("22% (НК РФ, ст. 164, п. 3); ч. 2 ст. 6"), ctx) == []
-    assert find_unsupported(SubAnswer("по ст. 196 ГК РФ, п. 7.4"), ctx) == ["ст. 196", "п. 7.4"]
+    assert find_unsupported(SubAnswer("по ст. 196 ГК РФ, п. 7.4"), ctx) == ["ст. 196", "п. 7.4", "ГК РФ"]
     assert find_unsupported(SubAnswer("x", citations=["договор № П-17/2024, п. 3.10"]), ctx) == ["№ П-17/2024", "п. 3.10"]
+
+
+def test_find_unsupported_acts_codes_and_clause_in_own_document():
+    from legal_rag.decompose import SubAnswer, find_unsupported
+
+    ctx = (
+        "=== Документ 1: Договор аренды № А-08/2024 ===\n3.1. Плата 450 000 рублей.\n"
+        "=== Документ 2: Договор поставки № П-17/2024 ===\n2.1. Цена включает доставку.\n"
+        "=== Документ 3: НК РФ, ст. 164 «Налоговые ставки» ===\nСтатья 164.\n3. Ставка 22 процента.\n"
+    )
+    catalog = "- НК РФ, ст. 164\n- ТК РФ, ст. 70\n- 152-ФЗ, ст. 9"
+    check = lambda answer, citations=(): find_unsupported(SubAnswer(answer, citations=list(citations)), ctx, catalog)  # noqa: E731
+    assert check("размер — по 255-ФЗ") == ["255-ФЗ"]  # закона нет ни в контексте, ни в перечне
+    assert check("по 152-ФЗ") == []  # есть в перечне
+    assert check("по Гражданскому кодексу") == ["Гражданскому кодекс"]
+    assert check("22% (Налоговый кодекс)") == []  # «НК РФ» есть, полное название — тот же кодекс
+    assert check("x", ["договор № А-08/2024, п. 3.1"]) == []
+    assert check("x", ["договор № П-17/2024, п. 3.1"]) == ["п. 3.1 (П-17/2024)"]  # пункт есть, но в другом договоре
+    assert check("x", ["НК РФ, ст. 164, п. 3"]) == []
+    assert check("x", ["НК РФ, ст. 164, п. 6"]) == ["п. 6"]  # пункта нет во всём контексте — отмечен один раз

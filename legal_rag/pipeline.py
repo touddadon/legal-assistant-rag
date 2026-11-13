@@ -267,14 +267,14 @@ class RAGPipeline:
         """Ссылки подответа есть в его контексте? Нет — один повтор с замечанием; снова нет — отметка
         unverified для сборщика."""
         s = self.settings
-        missing = find_unsupported(sub, context)
+        missing = find_unsupported(sub, context, self.catalog)
         if not missing:
             self._decompose_stat("cite_ok")
             return sub
         retry = [dict(m) for m in messages]
         retry[-1]["content"] += RETRY_NOTE.format(missing=", ".join(missing))
         again = parse_sub_answer(self.client.chat(retry, s.model, s.temperature, s.max_tokens))
-        if not find_unsupported(again, context):
+        if not find_unsupported(again, context, self.catalog):
             self._decompose_stat("cite_fixed")
             return again
         self._decompose_stat("cite_unverified")

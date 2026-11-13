@@ -174,27 +174,97 @@ RETRY_NOTE = (
 )
 
 
-def find_unsupported(sub: SubAnswer, context: str) -> list[str]:
-    """Номера документов, статьи и пункты из ответа и источников подответа, которых нет в его контексте.
-    Проверяется только наличие в тексте контекста (в том числе внутри цитируемых норм), а не смысл."""
+# акты и кодексы: номер федерального закона, сокращение кодекса, полное название кодекса
+ACT_RE = re.compile(
+    r"\b(?P<law>\d{1,4}-ФЗ)\b"
+    r"|\b(?P<code>ГК|НК|ТК|КоАП|ЖК|УК|АПК|ГПК|БК|СК|ЗК)\s+РФ\b"
+    r"|\b(?P<full>Гражданск|Налогов|Трудов|Жилищн|Уголовн|Бюджетн|Семейн|Земельн)\w*\s+кодекс",
+)
+CODE_STEMS = {
+    "ГК": "гражданск", "НК": "налогов", "ТК": "трудов", "ЖК": "жилищн", "УК": "уголовн",
+    "БК": "бюджетн", "СК": "семейн", "ЗК": "земельн", "КоАП": "административных правонарушени",
+    "АПК": "арбитражн", "ГПК": "гражданск\\w* процессуальн",
+}
+STEM_CODES = {v: k for k, v in CODE_STEMS.items() if "\\" not in v}
+BLOCK_RE = re.compile(r"^=== Документ \d+: (.*?) ===$", re.M)
+
+
+def _article_in(value: str, text: str) -> bool:
+    return re.search(rf"(?:ст\.|стать[яеиюй])\s*{re.escape(value)}(?![\d.]\d)", text, re.I) is not None
+
+
+def _clause_in(value: str, text: str) -> bool:
+    return (
+        re.search(rf"(?:^|\n)\s*{re.escape(value)}[.)]", text) is not None
+        or re.search(rf"(?:пп?\.|пункт[а-я]*|ч\.|част[ьи])\s*{re.escape(value)}(?![\d.]\d)", text, re.I) is not None
+    )
+
+
+def _code_known(code: str, haystack: str) -> bool:
+    """Кодекс есть в контексте или перечне: по сокращению («НК РФ») или по полному названию («Налоговый кодекс»)."""
+    stem = CODE_STEMS.get(code, "")
+    return f"{code.lower()} рф" in haystack or bool(stem and re.search(rf"{stem}\w*\s+кодекс", haystack))
+
+
+def split_blocks(context: str) -> list[str]:
+    """Блоки контекста по заголовкам «=== Документ N: … ===» (заголовок входит в блок)."""
+    starts = [m.start() for m in BLOCK_RE.finditer(context)]
+    if not starts:
+        return [context]
+    return [context[a:b] for a, b in zip(starts, starts[1:] + [len(context)])]
+
+
+def find_unsupported(sub: SubAnswer, context: str, catalog: str = "") -> list[str]:
+    """Ссылки подответа, которых нет в его контексте. Проверяется наличие в тексте (в том числе внутри цитируемых
+    норм), а не смысл:
+    - номера документов (№ …), статьи (ст. …) и пункты (п. …, ч. …) — в контексте;
+    - федеральные законы (NNN-ФЗ) и кодексы (ГК РФ, «Налоговый кодекс») — в контексте или в перечне базы;
+    - пункт из элемента списка источников, где указан документ (№ … или ст. …), — в блоке этого документа."""
     text = " ".join([sub.answer, *(sub.citations or [])])
+    haystack = (context + "\n" + catalog).lower()
     missing: list[str] = []
+
+    def add(label: str) -> None:
+        if label not in missing:
+            missing.append(label)
+
     for match in CITE_RE.finditer(text):
         if match.group("number"):
             value = match.group("number").rstrip(".,;:)»")
-            ok = value in context
-            label = f"№ {value}"
+            if value not in context:
+                add(f"№ {value}")
         elif match.group("article"):
-            value = match.group("article")
-            ok = re.search(rf"(?:ст\.|стать[яеиюй])\s*{re.escape(value)}(?![\d.]\d)", context, re.I) is not None
-            label = f"ст. {value}"
+            if not _article_in(match.group("article"), context):
+                add(f"ст. {match.group('article')}")
+        elif not _clause_in(match.group("clause"), context):
+            add(f"п. {match.group('clause')}")
+    for match in ACT_RE.finditer(text):
+        if match.group("law"):
+            if match.group("law").lower() not in haystack:
+                add(match.group("law"))
+        elif match.group("code"):
+            if not _code_known(match.group("code"), haystack):
+                add(f"{match.group('code')} РФ")
         else:
-            value = match.group("clause")
-            ok = (
-                re.search(rf"(?:^|\n)\s*{re.escape(value)}[.)]", context) is not None
-                or re.search(rf"(?:пп?\.|пункт[а-я]*|ч\.|част[ьи])\s*{re.escape(value)}(?![\d.]\d)", context, re.I) is not None
-            )
-            label = f"п. {value}"
-        if not ok and label not in missing:
-            missing.append(label)
+            stem = match.group("full").lower()
+            code = STEM_CODES.get(stem, "")
+            if not re.search(rf"{stem}\w*\s+кодекс", haystack) and not (code and f"{code.lower()} рф" in haystack):
+                add(match.group(0))
+    # пункт — в блоке того документа, на который ссылается элемент списка источников
+    blocks = split_blocks(context)
+    for citation in sub.citations or []:
+        refs = list(CITE_RE.finditer(citation))
+        numbers = [m.group("number").rstrip(".,;:)»") for m in refs if m.group("number")]
+        articles = [m.group("article") for m in refs if m.group("article")]
+        clauses = [m.group("clause") for m in refs if m.group("clause")]
+        if not clauses or not (numbers or articles):
+            continue
+        own = [b for b in blocks if any(n in b for n in numbers) or any(_article_in(a, b) for a in articles)]
+        if not own:
+            continue  # сам документ уже отмечен выше
+        for clause in clauses:
+            if f"п. {clause}" in missing:
+                continue  # пункта нет во всём контексте — уже отмечен
+            if not any(_clause_in(clause, b) for b in own):
+                add(f"п. {clause} ({(numbers or ['ст. ' + articles[0]])[0]})")
     return missing
