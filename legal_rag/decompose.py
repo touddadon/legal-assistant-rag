@@ -91,9 +91,11 @@ SUB_ANSWER_INSTRUCTION = """
 STATUS_NOTE = {
     "not_found": "в документах базы знаний ответа нет",
     "conflict": "документы базы знаний противоречат друг другу",
-    "unverified": "ссылки этого ответа не найдены в документах — не переноси из него номера пунктов, суммы и сроки, "
-    "которых нет в других ответах",
+    "unverified": "ссылки ответа на эту часть не подтвердились документами — скажи, что подтверждённого ответа "
+    "на эту часть в базе знаний нет",
 }
+# текст неподтверждённого подответа сборщику не передаётся: выдуманные номера не должны попасть в итог
+UNVERIFIED_ANSWER = "подтверждённого ответа на эту часть в документах базы знаний нет"
 
 COMPOSE_INSTRUCTION = """Составь итоговый ответ на вопрос пользователя только из этих ответов на его части.
 Не добавляй сумм, сроков, ставок, документов, пунктов и других фактов, которых в них нет. Сначала ответь
@@ -141,8 +143,9 @@ def build_compose_messages(
     catalog_part = f"Перечень всех документов базы знаний:\n{catalog}\n\n" if catalog else ""
     blocks = []
     for i, (sub_text, sub) in enumerate(parts, 1):
-        lines = [f"{i}. Часть вопроса: {sub_text}", f"   Ответ: {sub.answer}"]
-        if sub.citations:
+        unverified = sub.status == "unverified"
+        lines = [f"{i}. Часть вопроса: {sub_text}", f"   Ответ: {UNVERIFIED_ANSWER if unverified else sub.answer}"]
+        if sub.citations and not unverified:
             lines.append(f"   Источники: {'; '.join(sub.citations)}")
         if sub.status in STATUS_NOTE:
             lines.append(f"   Отметка: {STATUS_NOTE[sub.status]}")

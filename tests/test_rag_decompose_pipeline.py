@@ -141,7 +141,8 @@ def test_still_unsupported_answer_is_marked_for_composer(tmp_path, monkeypatch):
     client = ScriptedClient(subs=(SUB1, BAD, BAD))
     pipeline, _ = run(tmp_path, monkeypatch, client)
     compose = client.calls[-1][1][-1]["content"]
-    assert "ссылки этого ответа не найдены в документах" in compose
+    assert "подтверждённого ответа на эту часть в документах базы знаний нет" in compose
+    assert "7.4" not in compose and "Б-9" not in compose  # выдуманные номера сборщик не видит
     assert pipeline.decompose_stats["cite_unverified"] == 1
 
 
