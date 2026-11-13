@@ -23,15 +23,21 @@ DAY_RE = re.compile(
     r"|\b\d{1,2}\s+(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+\d{4}\b",
     re.I,
 )
-# дата после «от» — реквизит документа («договор от 12.02.2024», «ред. от 01.03.2025»), а не дата вопроса
-DOC_DATE_RE = re.compile(r"\bот\s*$", re.I)
+# дата после «от» / «до» — реквизит или срок документа («договор от 12.02.2024», «действует до конца 2024 года»),
+# а не дата, на которую задан вопрос
+DOC_DATE_RE = re.compile(r"\b(?:от|до)\s+(?:(?:конца|начала|середины)\s+)?(?:в\s+)?$", re.I)
 MONTH_RE = re.compile(
     r"\b(январ\w*|феврал\w*|март\w*|апрел\w*|ма[йяе]|июн\w*|июл\w*|август\w*|сентябр\w*|октябр\w*|ноябр\w*|декабр\w*)"
     r"\s+(\d{4})\b",
     re.I,
 )
 YEAR_RE = re.compile(r"\b(?:в\s+)?(20\d\d)\s*(?:-?м\s+)?(?:год[уа]?|г\.)", re.I)
-NOW_RE = re.compile(r"\b(?:сейчас|сегодня|на текущий момент|на данный момент|в настоящее время|действующ\w*|текущ\w*)\b", re.I)
+# явный вопрос «на сейчас» важнее дат-предпосылок в том же вопросе («ещё действует? он же был до 2024 года»)
+STRONG_NOW_RE = re.compile(
+    r"\b(?:сейчас|сегодня|на текущий момент|на данный момент|в настоящее время|ещё\s+действ\w*|еще\s+действ\w*|по-прежнему)\b",
+    re.I,
+)
+NOW_RE = re.compile(r"\b(?:действующ\w*|текущ\w*)\b", re.I)
 TURN_RE = re.compile(r"^(Пользователь|Ассистент):\s*", re.M)
 
 
@@ -54,12 +60,15 @@ def _month_number(word: str) -> int:
 
 
 def _find(text: str, today: date) -> Period | None:
-    """Последняя по тексту дата: день, месяц или год; иначе «сейчас» -> сегодня."""
+    """«Сейчас» / «ещё действует» -> сегодня; иначе последняя по тексту дата (день, месяц, год);
+    иначе «действующий» -> сегодня."""
+    if STRONG_NOW_RE.search(text):
+        return Period(today, today, "сегодня")
     found: list[tuple[int, Period]] = []
     taken: list[tuple[int, int]] = []  # уже разобранные куски текста
 
     def free(m: re.Match) -> bool:
-        if DOC_DATE_RE.search(text[max(0, m.start() - 8) : m.start()]):
+        if DOC_DATE_RE.search(text[max(0, m.start() - 24) : m.start()]):
             taken.append(m.span())
             return False
         return not any(a <= m.start() < b for a, b in taken)
@@ -81,8 +90,16 @@ def _find(text: str, today: date) -> Period | None:
             continue
         year = int(m.group(1))
         found.append((m.start(), Period(date(year, 1, 1), date(year, 12, 31), f"{year} год")))
+    if len(found) == 1:
+        return found[0][1]
     if found:
-        return max(found, key=lambda item: item[0])[1]
+        # несколько дат в одной реплике («подписали в январе 2025… перепишем на март 2025») — весь промежуток:
+        # пометки покажут, что менялось внутри него, а сопоставит с фактами вопроса модель
+        ordered = [p for _, p in sorted(found, key=lambda item: item[0])]
+        start, end = min(p.start for p in ordered), max(p.end for p in ordered)
+        if all(p.start == start and p.end == end for p in ordered):
+            return ordered[0]  # одна и та же дата несколько раз
+        return Period(start, end, f"{ordered[0].text} — {ordered[-1].text}")
     if NOW_RE.search(text):
         return Period(today, today, "сегодня")
     return None
