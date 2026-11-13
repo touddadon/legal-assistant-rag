@@ -102,6 +102,7 @@ python solution.py --data-dir path/to/data --sample 4 --output /tmp/submission.c
 | Переменная | Назначение | По умолчанию |
 | --- | --- | --- |
 | `RAG_TOP_K` | сколько фрагментов брать после RRF | `8` |
+| `RAG_MAX_CHUNKS_PER_DOC` | не больше стольких фрагментов от одного документа среди отобранных (с реранкером и без); `0` — без лимита | `0` |
 | `RAG_USE_EMBEDDINGS` | плотный поиск через `EMB_MODEL`; `0` — только BM25 | `1` |
 | `RAG_CONTEXT_MODE` | `docs` — короткие документы целиком; `chunks` — только фрагменты | `docs` |
 | `RAG_FULL_DOC_MAX_CHARS` | порог «короткого» документа для режима `docs` | `6000` |

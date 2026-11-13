@@ -32,6 +32,22 @@ def clean_answer(text: str) -> str:
     return text or FALLBACK_ANSWER
 
 
+def select_hits(ranked: list[Hit], keep: int, per_doc: int = 0) -> list[Hit]:
+    """keep лучших фрагментов, не больше per_doc от одного документа (0 — без лимита):
+    длинная статья не вытесняет остальные документы. Порядок ranked сохраняется."""
+    if not per_doc:
+        return ranked[:keep]
+    taken: Counter[int] = Counter()
+    result = []
+    for hit in ranked:
+        if taken[hit.chunk.doc_id] < per_doc:
+            taken[hit.chunk.doc_id] += 1
+            result.append(hit)
+            if len(result) == keep:
+                break
+    return result
+
+
 class RAGPipeline:
     def __init__(self, settings: Settings, client: LLMClient) -> None:
         self.settings = settings
@@ -92,11 +108,12 @@ class RAGPipeline:
             self.rerank_stats[name] += 1
 
     def _rerank(self, question: str, pool: list[Hit], keep: int) -> list[Hit]:
-        """Широкий пул после RRF -> реранкер -> keep лучших. Сбой — порядок RRF."""
+        """Широкий пул после RRF -> реранкер -> весь пул в новом порядке (keep — сколько просить у реранкера).
+        Сбой — порядок RRF."""
         assert self.retriever is not None
         if not self.rerank_on or len(pool) < 2:
             self._rerank_stat("skipped")
-            return pool[:keep]
+            return pool
         docs = self.retriever.docs
         texts = [chunk_search_text(h.chunk, docs[h.chunk.doc_id]) for h in pool]
         try:
@@ -110,24 +127,29 @@ class RAGPipeline:
                 if exc.status in PERMANENT_STATUS or self._rerank_failures >= MAX_RERANK_FAILURES:
                     self.rerank_on = False
                     print(f"Реранкер отключён до конца прогона ({exc}); порядок RRF", file=sys.stderr, flush=True)
-            return pool[:keep]
+            return pool
         with self._lock:
             self._rerank_failures = 0
         if not ranked:
             self._rerank_stat("failed")
-            return pool[:keep]
+            return pool
         self._rerank_stat("ok")
         order = list(dict.fromkeys(i for i, _ in ranked if 0 <= i < len(pool)))
         order += [i for i in range(len(pool)) if i not in order]  # реранкер вернул меньше, чем просили: добираем по RRF
-        return [pool[i] for i in order][:keep]
+        return [pool[i] for i in order]
 
     def retrieve(self, question: str) -> list[Hit]:
         assert self.retriever is not None, "сначала build()"
         s = self.settings
+        cap = s.max_chunks_per_doc
         if not s.rerank:
-            return self.retriever.search(question, s.top_k)
+            # с лимитом на документ берём выдачу шире, чтобы было чем заменить отсеянное
+            ranked = self.retriever.search(question, s.top_k * 4 if cap else s.top_k)
+            return select_hits(ranked, s.top_k, cap)
         pool = self.retriever.search(question, max(s.rerank_pool, s.rerank_top_n))
-        return self._rerank(question, pool, s.rerank_top_n)
+        # у реранкера просим с запасом: часть лучших может отсеять лимит на документ
+        ranked = self._rerank(question, pool, len(pool) if cap else s.rerank_top_n)
+        return select_hits(ranked, s.rerank_top_n, cap)
 
     def context(self, hits: list[Hit]) -> str:
         assert self.retriever is not None

@@ -3,7 +3,7 @@ import zipfile
 from legal_rag.chunking import chunk_documents
 from legal_rag.config import Settings
 from legal_rag.kb import KBDocument
-from legal_rag.pipeline import RAGPipeline, clean_answer
+from legal_rag.pipeline import RAGPipeline, clean_answer, select_hits
 from legal_rag.prompting import FALLBACK_ANSWER, build_catalog, build_context
 from legal_rag.retrieval import HybridRetriever
 from legal_rag.llm import LLMError
@@ -316,3 +316,22 @@ def test_rerank_failures_fall_back_to_rrf_then_disable(tmp_path, monkeypatch):
     calls = len(client.calls)
     pipeline.retrieve("налог прибыль ставка")
     assert len(client.calls) == calls  # отключённый реранкер больше не вызывается
+
+
+def test_select_hits_caps_chunks_per_doc():
+    r = retriever()
+    ranked = r.search("налог прибыль ставка арендная плата", 40)
+    ranked = [h for h in ranked if h.chunk.doc_id == 1] + [h for h in ranked if h.chunk.doc_id == 0]
+    assert all(h.chunk.doc_id == 1 for h in ranked[:4])  # первые места забивает длинная статья
+    picked = select_hits(ranked, 4, per_doc=2)
+    assert [h.chunk.doc_id for h in picked].count(1) == 2 and 0 in {h.chunk.doc_id for h in picked}
+    assert picked[:2] == ranked[:2]  # порядок сохраняется
+    assert select_hits(ranked, 4) == ranked[:4]
+
+
+def test_rerank_with_per_doc_cap_keeps_other_documents(tmp_path, monkeypatch):
+    client = RerankClient(marker="налог")
+    pipeline = rerank_pipeline(tmp_path, monkeypatch, client, RAG_RERANK_TOP_N=4, RAG_MAX_CHUNKS_PER_DOC=2)
+    hits = pipeline.retrieve("налог прибыль ставка арендная плата")
+    assert len(hits) == 3  # 2 от статьи + единственный фрагмент договора
+    assert {h.chunk.doc_id for h in hits} == {0, 1}
