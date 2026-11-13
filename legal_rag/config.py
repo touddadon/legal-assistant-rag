@@ -77,6 +77,8 @@ class Settings:
     # даты: сегодняшняя дата и правило о датах в системном промпте, дата вопроса в сообщении,
     # под заголовками документов — вычисленные пометки о действии на дату вопроса
     date_notes: bool = field(default_factory=lambda: env_bool("RAG_DATE_NOTES", True))
+    # правило 17 в системном промпте: не называть по памяти акты и статьи, которых нет в базе
+    no_memory_acts: bool = field(default_factory=lambda: env_bool("RAG_NO_MEMORY_ACTS", True))
     # перечень всех документов базы (подписи из метаданных) в каждом запросе
     catalog: bool = field(default_factory=lambda: env_bool("RAG_CATALOG", True))
     # контекст второй попытки, если первая генерация не удалась
@@ -128,7 +130,7 @@ class Settings:
             f"model={self.model} emb={self.emb_model if self.use_embeddings else 'off'} "
             f"rerank={f'{self.reranker_model}/{self.rerank_pool}->{self.rerank_top_n}/piece={self.rerank_piece_chars}' if self.rerank else 'off'} top_k={self.top_k} per_doc={self.max_chunks_per_doc or 'off'} "
             f"context={self.context_mode}/{self.full_doc_max_chars}/{self.context_max_chars} "
-            f"meta_headers={int(self.meta_headers)} corporate={int(self.corporate_full)}/{self.corporate_max_chars} catalog={int(self.catalog)} related={int(self.related_docs)} date_notes={int(self.date_notes)} "
+            f"meta_headers={int(self.meta_headers)} corporate={int(self.corporate_full)}/{self.corporate_max_chars} catalog={int(self.catalog)} related={int(self.related_docs)} date_notes={int(self.date_notes)} no_memory_acts={int(self.no_memory_acts)} "
             f"workers={self.max_workers} temp={self.temperature} max_tokens={self.max_tokens} "
             f"reasoning_effort={self.reasoning_effort or 'default'} decompose={self._decompose_summary()}"
         )

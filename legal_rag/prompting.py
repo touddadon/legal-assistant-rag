@@ -84,6 +84,20 @@ SYSTEM_PROMPT = """
   достаточного подтверждения».
 """
 
+# RAG_NO_MEMORY_ACTS: правило 17 — не называть по памяти акты и статьи, которых нет в базе.
+# Самая частая выдумка у судьи bench: «в базе нет 255-ФЗ», «ст. 333.21 НК РФ в перечне отсутствует».
+NO_MEMORY_ACTS_RULE = """17. Называй только те законы, кодексы, статьи, пункты и номера федеральных законов, которые есть
+    в приведённых документах или в перечне базы знаний. Не называй по памяти акты и статьи, которых
+    в базе нет, — даже чтобы сказать, что их нет, и даже в отказе или в скобках «например». Вместо
+    «в базе нет ст. 196 ГК РФ» пиши «в базе знаний нет нормы о сроке исковой давности»."""
+SYSTEM_PROMPT_NO_MEMORY_ACTS = SYSTEM_PROMPT.replace(
+    "    норму или пункт документа из базы, которые это запрещают, если они есть.\n",
+    "    норму или пункт документа из базы, которые это запрещают, если они есть.\n" + NO_MEMORY_ACTS_RULE + "\n",
+    1,
+)
+assert SYSTEM_PROMPT_NO_MEMORY_ACTS != SYSTEM_PROMPT
+
+
 FALLBACK_ANSWER = (
     "В предоставленной базе знаний не удалось найти сведения для ответа на этот вопрос, "
     "поэтому дать обоснованный ответ по документам нельзя."
@@ -208,6 +222,14 @@ def build_catalog(docs: dict[int, KBDocument] | list[KBDocument]) -> str:
     return "\n".join(sections)
 
 
+def system_prompt(no_memory_acts: bool = False, date_rule: bool = False, today: date | None = None) -> str:
+    """Системный промпт с включёнными правилами: 17 (акты по памяти) и правило о датах."""
+    system = SYSTEM_PROMPT_NO_MEMORY_ACTS if no_memory_acts else SYSTEM_PROMPT
+    if date_rule:
+        system += DATE_RULE.format(today=(today or date.today()).strftime("%d.%m.%Y"))
+    return system
+
+
 def build_messages(
     question: str,
     context: str,
@@ -215,9 +237,11 @@ def build_messages(
     catalog: str = "",
     date_rule: bool = False,
     period_label: str = "",
+    no_memory_acts: bool = False,
 ) -> list[dict]:
     """date_rule: сегодняшняя дата и правило о датах в системном промпте (RAG_DATE_NOTES);
-    period_label: дата или период, на которые задан вопрос, — строкой в сообщении пользователя."""
+    period_label: дата или период, на которые задан вопрос, — строкой в сообщении пользователя;
+    no_memory_acts: правило 17 — не называть по памяти акты, которых нет в базе (RAG_NO_MEMORY_ACTS)."""
     today = today or date.today()
     catalog_part = f"Перечень всех документов базы знаний:\n{catalog}\n\n{CATALOG_NOTE}\n\n" if catalog else ""
     period_part = f"Дата, на которую задан вопрос: {period_label}.\n\n" if period_label else ""
@@ -228,7 +252,7 @@ def build_messages(
         f"Документы из базы знаний:\n\n{context}\n\n"
         f"Вопрос:\n{question}"
     )
-    system = SYSTEM_PROMPT + DATE_RULE.format(today=today.strftime("%d.%m.%Y")) if date_rule else SYSTEM_PROMPT
+    system = system_prompt(no_memory_acts, date_rule, today)
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
