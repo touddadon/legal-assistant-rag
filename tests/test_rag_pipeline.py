@@ -349,3 +349,25 @@ def test_related_doc_follows_found_doc_whole():
     assert "Документ 2" in context
     too_long = build_context(hits, docs, mode="chunks", full_doc_max_chars=10, related={0: [2]})
     assert "500 000" not in too_long  # связанный документ только целиком, длинный — не добавляется
+
+
+def test_rerank_pieces_split_long_fragment_with_header():
+    from legal_rag.chunking import rerank_pieces
+
+    r = retriever()
+    chunk = max(r.chunks, key=lambda c: len(c.text))
+    doc = r.docs[chunk.doc_id]
+    assert len(rerank_pieces(chunk, doc, 0)) == 1
+    pieces = rerank_pieces(chunk, doc, 200)
+    assert len(pieces) > 1 and all(p.startswith(doc.title) for p in pieces)
+    assert all(len(p) <= len(doc.title) + 200 + 100 for p in pieces)
+
+
+def test_rerank_by_pieces_maps_back_to_whole_fragments(tmp_path, monkeypatch):
+    client = RerankClient()
+    pipeline = rerank_pipeline(tmp_path, monkeypatch, client, RAG_RERANK_POOL=60, RAG_RERANK_TOP_N=2, RAG_RERANK_PIECE_CHARS=200)
+    hits = pipeline.retrieve("налог прибыль ставка")
+    pool_size = len(pipeline.retriever.search("налог прибыль ставка", 60))
+    assert client.calls[-1][1] > pool_size  # реранкер видел куски, а не фрагменты
+    assert len(hits) == 2 and len({h.chunk.chunk_id for h in hits}) == 2
+    assert "25 процентов" in hits[0].chunk.text and len(hits[0].chunk.text) > 200  # в контекст — фрагмент целиком

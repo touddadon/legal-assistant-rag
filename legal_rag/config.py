@@ -78,6 +78,9 @@ class Settings:
     rerank: bool = field(default_factory=lambda: env_bool("RAG_RERANK", False))
     rerank_pool: int = field(default_factory=lambda: env_int("RAG_RERANK_POOL", 50, 2, 200))
     rerank_top_n: int = field(default_factory=lambda: env_int("RAG_RERANK_TOP_N", 6, 1, 50))
+    # реранкер оценивает куски фрагмента до стольких символов (оценка фрагмента — лучший кусок),
+    # в контекст идёт фрагмент целиком; 0 — реранкер видит фрагменты целиком
+    rerank_piece_chars: int = field(default_factory=lambda: env_int("RAG_RERANK_PIECE_CHARS", 0, 0, 10_000))
     rerank_timeout: float = field(default_factory=lambda: env_float("RAG_RERANK_TIMEOUT", 30.0, 1.0, 300.0))
     # запасные идентификаторы, если прокси не принимает RERANKER_MODEL (на платформе — Qwen3 Reranker 8B)
     reranker_fallbacks: str = field(
@@ -96,7 +99,7 @@ class Settings:
         """Для лога: только несекретные параметры."""
         return (
             f"model={self.model} emb={self.emb_model if self.use_embeddings else 'off'} "
-            f"rerank={f'{self.reranker_model}/{self.rerank_pool}->{self.rerank_top_n}' if self.rerank else 'off'} top_k={self.top_k} per_doc={self.max_chunks_per_doc or 'off'} "
+            f"rerank={f'{self.reranker_model}/{self.rerank_pool}->{self.rerank_top_n}/piece={self.rerank_piece_chars}' if self.rerank else 'off'} top_k={self.top_k} per_doc={self.max_chunks_per_doc or 'off'} "
             f"context={self.context_mode}/{self.full_doc_max_chars}/{self.context_max_chars} "
             f"meta_headers={int(self.meta_headers)} corporate={int(self.corporate_full)}/{self.corporate_max_chars} catalog={int(self.catalog)} related={int(self.related_docs)} "
             f"workers={self.max_workers} temp={self.temperature} max_tokens={self.max_tokens} "

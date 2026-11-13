@@ -8,7 +8,7 @@ import threading
 from collections import Counter
 from pathlib import Path
 
-from .chunking import chunk_documents, chunk_search_text
+from .chunking import chunk_documents, rerank_pieces
 from .config import Settings
 from .kb import load_documents
 from .llm import LLMClient, LLMError
@@ -118,7 +118,14 @@ class RAGPipeline:
             self._rerank_stat("skipped")
             return pool
         docs = self.retriever.docs
-        texts = [chunk_search_text(h.chunk, docs[h.chunk.doc_id]) for h in pool]
+        texts: list[str] = []
+        owner: list[int] = []  # кусок -> индекс фрагмента в пуле
+        for i, hit in enumerate(pool):
+            pieces = rerank_pieces(hit.chunk, docs[hit.chunk.doc_id], self.settings.rerank_piece_chars)
+            texts += pieces
+            owner += [i] * len(pieces)
+        if len(texts) > len(pool):
+            keep = len(texts)  # оценка фрагмента — лучший из его кусков: нужны все
         try:
             ranked = self.client.rerank(
                 question, texts, self.reranker_model, keep, timeout=self.settings.rerank_timeout, max_retries=1
@@ -137,7 +144,7 @@ class RAGPipeline:
             self._rerank_stat("failed")
             return pool
         self._rerank_stat("ok")
-        order = list(dict.fromkeys(i for i, _ in ranked if 0 <= i < len(pool)))
+        order = list(dict.fromkeys(owner[i] for i, _ in ranked if 0 <= i < len(texts)))
         order += [i for i in range(len(pool)) if i not in order]  # реранкер вернул меньше, чем просили: добираем по RRF
         return [pool[i] for i in order]
 
