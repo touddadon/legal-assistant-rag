@@ -97,6 +97,8 @@ class Settings:
     # фрагментов и символов контекста на один подвопрос
     decompose_top_n: int = field(default_factory=lambda: env_int("RAG_DECOMPOSE_TOP_N", 6, 1, 50))
     decompose_context_chars: int = field(default_factory=lambda: env_int("RAG_DECOMPOSE_CONTEXT_CHARS", 12000, 2000, 1_000_000))
+    # проверка ссылок подответа по его контексту без модели: не нашлись — один повтор, затем отметка для сборщика
+    decompose_check: bool = field(default_factory=lambda: env_bool("RAG_DECOMPOSE_CHECK", True))
     # у планировщика свой лимит токенов и reasoning_effort: при 4096 рассуждение съедало ответ
     planner_max_tokens: int = field(default_factory=lambda: env_int("RAG_PLANNER_MAX_TOKENS", 8192, 256, 32768))
     planner_reasoning_effort: str = field(default_factory=lambda: env("RAG_PLANNER_REASONING_EFFORT", default="low"))

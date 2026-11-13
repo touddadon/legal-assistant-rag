@@ -91,6 +91,8 @@ SUB_ANSWER_INSTRUCTION = """
 STATUS_NOTE = {
     "not_found": "в документах базы знаний ответа нет",
     "conflict": "документы базы знаний противоречат друг другу",
+    "unverified": "ссылки этого ответа не найдены в документах — не переноси из него номера пунктов, суммы и сроки, "
+    "которых нет в других ответах",
 }
 
 COMPOSE_INSTRUCTION = """Составь итоговый ответ на вопрос пользователя только из этих ответов на его части.
@@ -149,3 +151,45 @@ def build_compose_messages(
         "Ответы на части вопроса, найденные по документам базы знаний:\n" + "\n".join(blocks) + "\n\n" + COMPOSE_INSTRUCTION
     )
     return [{"role": "system", "content": system_prompt}, {"role": "user", "content": user}]
+
+
+# --- проверка ссылок подответа без модели -------------------------------------------------
+
+CITE_RE = re.compile(
+    r"№\s*(?P<number>[\w][\w./-]*)"
+    r"|(?:\bст\.|\bстать[яеиюй])\s*(?P<article>\d+(?:\.\d+)*)"
+    r"|(?:\bпп?\.|\bпункт[а-я]*|\bподпункт[а-я]*|\bч\.|\bчаст[ьи])\s*(?P<clause>\d+(?:\.\d+)*)",
+    re.I,
+)
+
+RETRY_NOTE = (
+    "\n\nВ прошлом ответе на этот подвопрос были ссылки, которых нет в приведённых документах: {missing}. "
+    "Ответь заново: ссылайся только на документы и пункты, которые есть в тексте выше; если ответа в них нет — "
+    "так и скажи (status not_found)."
+)
+
+
+def find_unsupported(sub: SubAnswer, context: str) -> list[str]:
+    """Номера документов, статьи и пункты из ответа и источников подответа, которых нет в его контексте.
+    Проверяется только наличие в тексте контекста (в том числе внутри цитируемых норм), а не смысл."""
+    text = " ".join([sub.answer, *(sub.citations or [])])
+    missing: list[str] = []
+    for match in CITE_RE.finditer(text):
+        if match.group("number"):
+            value = match.group("number").rstrip(".,;:)»")
+            ok = value in context
+            label = f"№ {value}"
+        elif match.group("article"):
+            value = match.group("article")
+            ok = re.search(rf"(?:ст\.|стать[яеиюй])\s*{re.escape(value)}(?![\d.]\d)", context, re.I) is not None
+            label = f"ст. {value}"
+        else:
+            value = match.group("clause")
+            ok = (
+                re.search(rf"(?:^|\n)\s*{re.escape(value)}[.)]", context) is not None
+                or re.search(rf"(?:пп?\.|пункт[а-я]*|ч\.|част[ьи])\s*{re.escape(value)}(?![\d.]\d)", context, re.I) is not None
+            )
+            label = f"п. {value}"
+        if not ok and label not in missing:
+            missing.append(label)
+    return missing

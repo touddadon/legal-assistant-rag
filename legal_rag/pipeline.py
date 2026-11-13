@@ -14,9 +14,11 @@ from .config import Settings
 from .decompose import (
     SubAnswer,
     SubQuestion,
+    RETRY_NOTE,
     SUB_ANSWER_INSTRUCTION,
     build_compose_messages,
     build_planner_messages,
+    find_unsupported,
     parse_plan,
     parse_sub_answer,
     with_previous,
@@ -69,7 +71,8 @@ class RAGPipeline:
         self.related: dict[int, list[int]] = {}  # связанные документы компании (RAG_RELATED_DOCS)
         self.outcomes: Counter[str] = Counter()  # как получен ответ: full / small / extractive / empty
         self.rerank_stats: Counter[str] = Counter()  # ok / failed / skipped
-        # декомпозиция: single / multi / plan_failed / fallback / no_time
+        # декомпозиция: single / multi / plan_failed / fallback / no_time; ссылки подответов:
+        # cite_ok / cite_fixed / cite_unverified
         self.decompose_stats: Counter[str] = Counter()
         self.reranker_model = settings.reranker_model
         self.rerank_on = settings.rerank
@@ -252,11 +255,31 @@ class RAGPipeline:
             messages = build_messages(text, context, catalog=self.catalog)
             messages[-1]["content"] += SUB_ANSWER_INSTRUCTION
             previous = parse_sub_answer(self.client.chat(messages, s.model, s.temperature, s.max_tokens))
+            if s.decompose_check and context:
+                previous = self._checked(previous, messages, context)
             parts.append((sub.text, previous))
         composed = self.client.chat(
             build_compose_messages(SYSTEM_PROMPT, question, parts, catalog=self.catalog), s.model, s.temperature, s.max_tokens
         )
         return clean_answer(composed)
+
+    def _checked(self, sub: SubAnswer, messages: list[dict], context: str) -> SubAnswer:
+        """Ссылки подответа есть в его контексте? Нет — один повтор с замечанием; снова нет — отметка
+        unverified для сборщика."""
+        s = self.settings
+        missing = find_unsupported(sub, context)
+        if not missing:
+            self._decompose_stat("cite_ok")
+            return sub
+        retry = [dict(m) for m in messages]
+        retry[-1]["content"] += RETRY_NOTE.format(missing=", ".join(missing))
+        again = parse_sub_answer(self.client.chat(retry, s.model, s.temperature, s.max_tokens))
+        if not find_unsupported(again, context):
+            self._decompose_stat("cite_fixed")
+            return again
+        self._decompose_stat("cite_unverified")
+        again.status = "unverified"
+        return again
 
     def answer_single(self, question: str) -> str:
         """Цепочка: полный контекст -> короткий контекст с запасом токенов -> цитата без модели."""

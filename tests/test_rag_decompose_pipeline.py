@@ -28,14 +28,14 @@ class ScriptedClient:
         user = messages[-1]["content"]
         if messages[0]["content"].startswith(PLANNER_PROMPT[:30]):
             kind = "plan"
-        elif user.endswith(SUB_ANSWER_INSTRUCTION):
-            kind = "sub"
+        elif SUB_ANSWER_INSTRUCTION in user:
+            kind = "retry" if "В прошлом ответе на этот подвопрос" in user else "sub"
         elif COMPOSE_INSTRUCTION in user:
             kind = "compose"
         else:
             kind = "single"
         self.calls.append((kind, messages, max_tokens, extra))
-        item = {"plan": self.plan, "compose": self.compose, "single": self.single}.get(kind) if kind != "sub" else self.subs.pop(0)
+        item = self.subs.pop(0) if kind in ("sub", "retry") else {"plan": self.plan, "compose": self.compose, "single": self.single}[kind]
         if isinstance(item, Exception):
             raise item
         return item
@@ -67,7 +67,7 @@ def test_multi_part_question_is_answered_by_parts_and_composed(tmp_path, monkeyp
     compose = client.calls[3][1][-1]["content"]
     assert "Какая арендная плата и пускают ли ночью?" in compose  # сборщик видит исходный вопрос
     assert "договор аренды № А-1, п. 1.1" in compose and "в документах базы знаний ответа нет" in compose
-    assert pipeline.decompose_stats == {"multi": 1} and pipeline.outcomes == {"decomposed": 1}
+    assert pipeline.decompose_stats == {"multi": 1, "cite_ok": 2} and pipeline.outcomes == {"decomposed": 1}
 
 
 def test_simple_question_keeps_the_old_path(tmp_path, monkeypatch):
@@ -96,7 +96,7 @@ def test_failures_fall_back_to_the_old_path(tmp_path, monkeypatch):
     ):
         pipeline, answer = run(tmp_path, monkeypatch, client)
         assert answer == "Ответ целиком." and client.kinds()[-1] == "single"
-        assert pipeline.decompose_stats == {stat: 1}
+        assert pipeline.decompose_stats[stat] == 1 and not {"multi", "single"} & set(pipeline.decompose_stats)
 
 
 def test_no_decomposition_close_to_deadline_or_when_off(tmp_path, monkeypatch):
@@ -120,3 +120,45 @@ def test_parse_sub_answer_falls_back_to_text():
     plain = parse_sub_answer("Просто текст.")
     assert plain.answer == "Просто текст." and plain.status == "unknown" and not plain.citations
     assert parse_sub_answer('{"answer": "x", "status": "weird"}').status == "unknown"
+
+
+BAD = '{"answer": "Ночью пускают (п. 7.4).", "status": "found", "citations": ["договор № Б-9, п. 7.4"]}'
+GOOD = '{"answer": "Доступ круглосуточно (п. 2.1).", "status": "found", "citations": ["договор аренды № А-1, п. 2.1"]}'
+
+
+def test_unsupported_citation_is_retried_once(tmp_path, monkeypatch):
+    client = ScriptedClient(subs=(SUB1, BAD, GOOD))
+    pipeline, answer = run(tmp_path, monkeypatch, client)
+    assert client.kinds() == ["plan", "sub", "sub", "retry", "compose"]
+    retry = client.calls[3][1][-1]["content"]
+    assert "№ Б-9" in retry and "п. 7.4" in retry
+    compose = client.calls[4][1][-1]["content"]
+    assert "Доступ круглосуточно (п. 2.1)." in compose and "7.4" not in compose
+    assert pipeline.decompose_stats == {"multi": 1, "cite_ok": 1, "cite_fixed": 1}
+
+
+def test_still_unsupported_answer_is_marked_for_composer(tmp_path, monkeypatch):
+    client = ScriptedClient(subs=(SUB1, BAD, BAD))
+    pipeline, _ = run(tmp_path, monkeypatch, client)
+    compose = client.calls[-1][1][-1]["content"]
+    assert "ссылки этого ответа не найдены в документах" in compose
+    assert pipeline.decompose_stats["cite_unverified"] == 1
+
+
+def test_citation_check_can_be_turned_off(tmp_path, monkeypatch):
+    client = ScriptedClient(subs=(SUB1, BAD))
+    pipeline, _ = run(tmp_path, monkeypatch, client, RAG_DECOMPOSE_CHECK=0)
+    assert client.kinds() == ["plan", "sub", "sub", "compose"] and "cite_ok" not in pipeline.decompose_stats
+
+
+def test_find_unsupported_examples():
+    from legal_rag.decompose import SubAnswer, find_unsupported
+
+    ctx = (
+        "=== Документ 1: Договор аренды № А-08/2024 ===\n3.1. Плата 450 000 рублей.\n"
+        "=== Документ 2: НК РФ, ст. 164 ===\nСтатья 164.\n3. Ставка 22 процента.\nсогласно ч. 2 ст. 6"
+    )
+    assert find_unsupported(SubAnswer("450 000 рублей (договор № А-08/2024, п. 3.1)"), ctx) == []
+    assert find_unsupported(SubAnswer("22% (НК РФ, ст. 164, п. 3); ч. 2 ст. 6"), ctx) == []
+    assert find_unsupported(SubAnswer("по ст. 196 ГК РФ, п. 7.4"), ctx) == ["ст. 196", "п. 7.4"]
+    assert find_unsupported(SubAnswer("x", citations=["договор № П-17/2024, п. 3.10"]), ctx) == ["№ П-17/2024", "п. 3.10"]
