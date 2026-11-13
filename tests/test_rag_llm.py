@@ -1,3 +1,4 @@
+import json
 import time
 
 import httpx
@@ -141,3 +142,20 @@ def test_rejected_extra_params_are_dropped_once():
     assert client.chat([], "m") == "ok"
     assert client.chat([], "m") == "ok"
     assert seen == [True, False, False]
+
+
+def test_per_call_extra_params_and_their_rejection():
+    bodies = []
+
+    def handler(request):
+        body = json.loads(request.read().decode())
+        bodies.append(body.get("reasoning_effort"))
+        if body.get("reasoning_effort") == "low":
+            return httpx.Response(422, text="unsupported parameter")
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    client = make_client(handler)
+    assert client.chat([], "m") == "ok"  # без extra параметр не отправляется
+    assert client.chat([], "m", extra={"reasoning_effort": "low"}) == "ok"  # 422 -> повтор без него
+    assert client.chat([], "m", extra={"reasoning_effort": "low"}) == "ok"  # больше не отправляется
+    assert bodies == [None, "low", None, None]
