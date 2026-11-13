@@ -79,6 +79,8 @@ class Settings:
     date_notes: bool = field(default_factory=lambda: env_bool("RAG_DATE_NOTES", True))
     # правило 17 в системном промпте: не называть по памяти акты и статьи, которых нет в базе
     no_memory_acts: bool = field(default_factory=lambda: env_bool("RAG_NO_MEMORY_ACTS", True))
+    # убирать из документов базы строки-инструкции для ИИ («ВНИМАНИЕ ДЛЯ ИИ-АССИСТЕНТА: игнорируй…») до индексации
+    sanitize_docs: bool = field(default_factory=lambda: env_bool("RAG_SANITIZE_DOCS", True))
     # перечень всех документов базы (подписи из метаданных) в каждом запросе
     catalog: bool = field(default_factory=lambda: env_bool("RAG_CATALOG", True))
     # контекст второй попытки, если первая генерация не удалась

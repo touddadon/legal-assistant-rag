@@ -26,7 +26,7 @@ from .decompose import (
     with_previous,
 )
 from .dates import document_note, question_period
-from .kb import load_documents
+from .kb import load_documents, strip_ai_instructions
 from .llm import LLMClient, LLMError
 from .metadata import related_documents
 from .prompting import FALLBACK_ANSWER, build_catalog, build_context, build_messages, extractive_answer, system_prompt
@@ -88,6 +88,11 @@ class RAGPipeline:
 
     def build(self, kb_path: Path) -> None:
         docs = load_documents(kb_path)
+        if self.settings.sanitize_docs:
+            for doc in docs:
+                doc.text, removed = strip_ai_instructions(doc.text)
+                for line in removed:
+                    print(f"Убрана строка-инструкция для ИИ из «{doc.title}»: {line[:80]}…", file=sys.stderr, flush=True)
         chunks = chunk_documents(docs)
         embed = None
         if self.settings.use_embeddings:
