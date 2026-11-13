@@ -111,7 +111,8 @@ python solution.py --data-dir path/to/data --sample 4 --output /tmp/submission.c
 | `RAG_META_HEADERS` | в заголовке блока контекста — подпись из метаданных (вид, №, дата, стороны, статус редакции) вместо имени файла | `1` |
 | `RAG_CATALOG` | перечень всех документов базы (подписи из метаданных) в каждом запросе + правило: нет в перечне — нет в базе | `1` |
 | `RAG_FALLBACK_CONTEXT_CHARS` | контекст второй попытки, если первая генерация не удалась | `5000` |
-| `RAG_RERANK`, `RAG_RERANK_TOP_N` | реранкер `RERANKER_MODEL` после RRF | `0`, `6` |
+| `RAG_RERANK`, `RAG_RERANK_POOL`, `RAG_RERANK_TOP_N` | реранкер `RERANKER_MODEL`: `POOL` лучших фрагментов после RRF -> реранкер -> `TOP_N` в контекст (вместо `RAG_TOP_K`); на старте проба идентификатора, после 3 сбоев подряд — порядок RRF | `0`, `50`, `6` |
+| `RAG_RERANK_TIMEOUT`, `RAG_RERANKER_FALLBACKS` | тайм-аут вызова реранкера; запасные идентификаторы, если прокси не принял `RERANKER_MODEL` | `30`, `qwen/qwen3-reranker-8b,Qwen/Qwen3-Reranker-8B` |
 | `RAG_REASONING_EFFORT` | `reasoning_effort` для модели (`low`, `medium`, ...); при 400 от прокси отключается | пусто, не отправляется |
 | `RAG_TIME_BUDGET_SEC` | после этого времени новые вопросы получают заглушку | `1020` |
 | `RAG_REQUEST_TIMEOUT`, `RAG_MAX_RETRIES` | тайм-аут и число повторов одного запроса | `120`, `4` |

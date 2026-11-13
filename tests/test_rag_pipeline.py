@@ -23,7 +23,7 @@ class FakeClient:
     def embed(self, texts, model):
         raise LLMError("нет эмбеддера")
 
-    def rerank(self, query, documents, model, top_n):
+    def rerank(self, query, documents, model, top_n, timeout=None, max_retries=None):
         return list(reversed([(i, 1.0) for i in range(len(documents))]))[:top_n]
 
     def chat(self, messages, model, temperature, max_tokens):
@@ -243,3 +243,76 @@ def test_pipeline_sends_catalog_only_when_enabled(monkeypatch, tmp_path):
         user = client.messages[1]["content"]
         assert ("Перечень всех документов базы знаний" in user) is expected
         assert ("- НК РФ, ст. 164 «Налоговые ставки»; действующая редакция" in user) is expected
+
+
+class RerankClient(FakeClient):
+    """Реранкер, который ставит выше фрагменты с маркером и считает вызовы."""
+
+    def __init__(self, marker="25 процентов", fail=None, reject=()):
+        super().__init__()
+        self.marker = marker
+        self.fail = fail  # LLMError, которую бросать на каждый вызов кроме пробы
+        self.reject = set(reject)  # идентификаторы, на которые прокси отвечает 404
+        self.calls = []
+
+    def rerank(self, query, documents, model, top_n, timeout=None, max_retries=None):
+        if model in self.reject:
+            raise LLMError("нет такой модели", status=404)
+        self.calls.append((model, len(documents)))
+        if self.fail is not None and len(self.calls) > 1:
+            raise self.fail
+        order = sorted(range(len(documents)), key=lambda i: self.marker not in documents[i])
+        return [(i, 1.0) for i in order][:top_n]
+
+
+def big_kb(tmp_path):
+    path = tmp_path / "kb.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("документы__Договор аренды.txt", SMALL.text)
+        archive.writestr("законы__НК_ст284_действующая.txt", BIG_TEXT)
+    return path
+
+
+def rerank_pipeline(tmp_path, monkeypatch, client, **env):
+    monkeypatch.setenv("RAG_RERANK", "1")
+    monkeypatch.setenv("RAG_USE_EMBEDDINGS", "0")
+    for name, value in env.items():
+        monkeypatch.setenv(name, str(value))
+    pipeline = RAGPipeline(Settings(), client)
+    pipeline.build(big_kb(tmp_path))
+    return pipeline
+
+
+def test_rerank_takes_wide_pool_and_keeps_top_n(tmp_path, monkeypatch):
+    client = RerankClient()
+    pipeline = rerank_pipeline(tmp_path, monkeypatch, client, RAG_RERANK_POOL=60, RAG_RERANK_TOP_N=2)
+    rrf = pipeline.retriever.search("налог прибыль ставка", 30)
+    assert not any("25 процентов" in h.chunk.text for h in rrf)  # нужный фрагмент глубоко в выдаче RRF
+    hits = pipeline.retrieve("налог прибыль ставка")
+    assert len(hits) == 2 and "25 процентов" in hits[0].chunk.text
+    assert client.calls[-1][1] > 2  # реранкер видел пул шире, чем итоговый top_n
+    assert pipeline.rerank_stats["ok"] == 1
+
+
+def test_rerank_probe_falls_back_to_next_model_id(tmp_path, monkeypatch):
+    client = RerankClient(reject={"bad-id"})
+    pipeline = rerank_pipeline(tmp_path, monkeypatch, client, RERANKER_MODEL="bad-id", RAG_RERANKER_FALLBACKS="good-id")
+    assert pipeline.reranker_model == "good-id" and pipeline.rerank_on
+
+
+def test_rerank_disabled_when_no_model_id_accepted(tmp_path, monkeypatch):
+    client = RerankClient(reject={"a", "b"})
+    pipeline = rerank_pipeline(tmp_path, monkeypatch, client, RERANKER_MODEL="a", RAG_RERANKER_FALLBACKS="b", RAG_RERANK_TOP_N=3)
+    assert not pipeline.rerank_on
+    assert len(pipeline.retrieve("налог прибыль ставка")) == 3  # порядок RRF
+
+
+def test_rerank_failures_fall_back_to_rrf_then_disable(tmp_path, monkeypatch):
+    client = RerankClient(fail=LLMError("тайм-аут"))
+    pipeline = rerank_pipeline(tmp_path, monkeypatch, client, RAG_RERANK_TOP_N=3)
+    for _ in range(3):
+        assert len(pipeline.retrieve("налог прибыль ставка")) == 3
+    assert not pipeline.rerank_on and pipeline.rerank_stats["failed"] == 3
+    calls = len(client.calls)
+    pipeline.retrieve("налог прибыль ставка")
+    assert len(client.calls) == calls  # отключённый реранкер больше не вызывается

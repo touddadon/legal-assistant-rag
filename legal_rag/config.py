@@ -70,8 +70,15 @@ class Settings:
     catalog: bool = field(default_factory=lambda: env_bool("RAG_CATALOG", True))
     # контекст второй попытки, если первая генерация не удалась
     fallback_context_chars: int = field(default_factory=lambda: env_int("RAG_FALLBACK_CONTEXT_CHARS", 5000, 1000, 100_000))
+    # реранкер: rerank_pool лучших фрагментов после RRF -> RERANKER_MODEL -> rerank_top_n в контекст
     rerank: bool = field(default_factory=lambda: env_bool("RAG_RERANK", False))
+    rerank_pool: int = field(default_factory=lambda: env_int("RAG_RERANK_POOL", 50, 2, 200))
     rerank_top_n: int = field(default_factory=lambda: env_int("RAG_RERANK_TOP_N", 6, 1, 50))
+    rerank_timeout: float = field(default_factory=lambda: env_float("RAG_RERANK_TIMEOUT", 30.0, 1.0, 300.0))
+    # запасные идентификаторы, если прокси не принимает RERANKER_MODEL (на платформе — Qwen3 Reranker 8B)
+    reranker_fallbacks: str = field(
+        default_factory=lambda: env("RAG_RERANKER_FALLBACKS", default="qwen/qwen3-reranker-8b,Qwen/Qwen3-Reranker-8B")
+    )
     # Передаётся как reasoning_effort (low/medium/high/...); пусто — параметр не отправляется.
     # Если прокси отвечает на него 400, клиент повторяет запрос без него и больше не шлёт.
     reasoning_effort: str = field(default_factory=lambda: env("RAG_REASONING_EFFORT"))
@@ -85,7 +92,7 @@ class Settings:
         """Для лога: только несекретные параметры."""
         return (
             f"model={self.model} emb={self.emb_model if self.use_embeddings else 'off'} "
-            f"rerank={self.reranker_model if self.rerank else 'off'} top_k={self.top_k} "
+            f"rerank={f'{self.reranker_model}/{self.rerank_pool}->{self.rerank_top_n}' if self.rerank else 'off'} top_k={self.top_k} "
             f"context={self.context_mode}/{self.full_doc_max_chars}/{self.context_max_chars} "
             f"meta_headers={int(self.meta_headers)} corporate={int(self.corporate_full)}/{self.corporate_max_chars} catalog={int(self.catalog)} "
             f"workers={self.max_workers} temp={self.temperature} max_tokens={self.max_tokens} "

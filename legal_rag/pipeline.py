@@ -16,6 +16,10 @@ from .prompting import FALLBACK_ANSWER, build_catalog, build_context, build_mess
 from .retrieval import Hit, HybridRetriever
 
 MAX_ANSWER_CHARS = 10_000
+# ответы прокси, после которых этот идентификатор реранкера пробовать бессмысленно
+PERMANENT_STATUS = {400, 401, 403, 404, 405, 422}
+# столько сбоев реранкера подряд — и он отключается до конца прогона
+MAX_RERANK_FAILURES = 3
 MARKDOWN_RE = re.compile(r"(\*\*|__|^#+\s*|^\s*[-*•]\s+)", re.M)
 
 
@@ -35,6 +39,10 @@ class RAGPipeline:
         self.retriever: HybridRetriever | None = None
         self.catalog = ""  # перечень всех документов базы для промпта (RAG_CATALOG)
         self.outcomes: Counter[str] = Counter()  # как получен ответ: full / small / extractive / empty
+        self.rerank_stats: Counter[str] = Counter()  # ok / failed / skipped
+        self.reranker_model = settings.reranker_model
+        self.rerank_on = settings.rerank
+        self._rerank_failures = 0
         self._lock = threading.Lock()
 
     def _count(self, outcome: str) -> None:
@@ -47,27 +55,79 @@ class RAGPipeline:
         embed = None
         if self.settings.use_embeddings:
             embed = lambda texts: self.client.embed(texts, self.settings.emb_model)  # noqa: E731
-        self.retriever = HybridRetriever(chunks, docs, embed=embed)
+        self.retriever = HybridRetriever(chunks, docs, embed=embed, pool=max(50, self.settings.rerank_pool))
         self.catalog = build_catalog(docs) if self.settings.catalog else ""
+        self._probe_reranker()
         print(
             f"База знаний: {len(docs)} документов, {len(chunks)} фрагментов, "
             f"плотный поиск: {'да' if self.retriever.dense_enabled else 'нет'}",
             flush=True,
         )
 
+    def _probe_reranker(self) -> None:
+        """Один пробный вызов на старте: выбирает идентификатор реранкера, который принимает прокси."""
+        if not self.rerank_on:
+            return
+        s = self.settings
+        candidates = [s.reranker_model] + [m.strip() for m in s.reranker_fallbacks.split(",") if m.strip()]
+        for model in dict.fromkeys(candidates):
+            try:
+                self.client.rerank(
+                    "срок оплаты по договору", ["Оплата в течение 30 дней.", "Арендная плата."], model, 1,
+                    timeout=min(15.0, s.rerank_timeout), max_retries=0,
+                )
+            except LLMError as exc:
+                if exc.status in PERMANENT_STATUS:
+                    print(f"Реранкер {model}: прокси ответил {exc.status}, пробую следующий", file=sys.stderr, flush=True)
+                    continue
+                print(f"Реранкер {model}: проба не удалась ({exc}); оставляю, отключу при повторных сбоях", file=sys.stderr, flush=True)
+            self.reranker_model = model
+            print(f"Реранкер: {model}", flush=True)
+            return
+        self.rerank_on = False
+        print("Реранкер недоступен ни под одним идентификатором: порядок RRF", file=sys.stderr, flush=True)
+
+    def _rerank_stat(self, name: str) -> None:
+        with self._lock:
+            self.rerank_stats[name] += 1
+
+    def _rerank(self, question: str, pool: list[Hit], keep: int) -> list[Hit]:
+        """Широкий пул после RRF -> реранкер -> keep лучших. Сбой — порядок RRF."""
+        assert self.retriever is not None
+        if not self.rerank_on or len(pool) < 2:
+            self._rerank_stat("skipped")
+            return pool[:keep]
+        docs = self.retriever.docs
+        texts = [chunk_search_text(h.chunk, docs[h.chunk.doc_id]) for h in pool]
+        try:
+            ranked = self.client.rerank(
+                question, texts, self.reranker_model, keep, timeout=self.settings.rerank_timeout, max_retries=1
+            )
+        except LLMError as exc:
+            self._rerank_stat("failed")
+            with self._lock:
+                self._rerank_failures += 1
+                if exc.status in PERMANENT_STATUS or self._rerank_failures >= MAX_RERANK_FAILURES:
+                    self.rerank_on = False
+                    print(f"Реранкер отключён до конца прогона ({exc}); порядок RRF", file=sys.stderr, flush=True)
+            return pool[:keep]
+        with self._lock:
+            self._rerank_failures = 0
+        if not ranked:
+            self._rerank_stat("failed")
+            return pool[:keep]
+        self._rerank_stat("ok")
+        order = list(dict.fromkeys(i for i, _ in ranked if 0 <= i < len(pool)))
+        order += [i for i in range(len(pool)) if i not in order]  # реранкер вернул меньше, чем просили: добираем по RRF
+        return [pool[i] for i in order][:keep]
+
     def retrieve(self, question: str) -> list[Hit]:
         assert self.retriever is not None, "сначала build()"
-        hits = self.retriever.search(question, self.settings.top_k)
-        if self.settings.rerank and len(hits) > 1:
-            docs = self.retriever.docs
-            texts = [chunk_search_text(h.chunk, docs[h.chunk.doc_id]) for h in hits]
-            try:
-                ranked = self.client.rerank(question, texts, self.settings.reranker_model, self.settings.rerank_top_n)
-                if ranked:
-                    hits = [hits[i] for i, _ in ranked]
-            except LLMError as exc:
-                print(f"Реранкер недоступен ({exc}); порядок RRF", file=sys.stderr)
-        return hits
+        s = self.settings
+        if not s.rerank:
+            return self.retriever.search(question, s.top_k)
+        pool = self.retriever.search(question, max(s.rerank_pool, s.rerank_top_n))
+        return self._rerank(question, pool, s.rerank_top_n)
 
     def context(self, hits: list[Hit]) -> str:
         assert self.retriever is not None
@@ -111,8 +171,9 @@ class RAGPipeline:
         return clean_answer(extractive_answer(question, hits, self.retriever.docs))
 
     def answer_without_llm(self, question: str) -> str:
-        """Когда бюджет времени исчерпан: только поиск и цитата, без запросов к модели."""
-        hits = self.retrieve(question)
+        """Когда бюджет времени исчерпан: только поиск и цитата, без запросов к модели и реранкеру."""
+        assert self.retriever is not None, "сначала build()"
+        hits = self.retriever.search(question, self.settings.top_k)
         self._count("extractive" if hits else "empty")
         assert self.retriever is not None
         return clean_answer(extractive_answer(question, hits, self.retriever.docs))
