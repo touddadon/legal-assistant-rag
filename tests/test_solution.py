@@ -5,6 +5,7 @@ import zipfile
 import pytest
 
 import solution
+from legal_rag.llm import LLMError
 from legal_rag.prompting import FALLBACK_ANSWER
 from legal_rag.submission import read_questions, validate_submission, write_submission
 
@@ -44,6 +45,10 @@ def test_read_questions_requires_columns(tmp_path):
         read_questions(path)
 
 
+def no_reranker(self, *args, **kwargs):
+    raise LLMError("нет реранкера", status=404)  # тест офлайновый: проба реранкера не должна идти в сеть
+
+
 def test_solution_end_to_end_with_fake_llm(data_dir, tmp_path, monkeypatch):
     def fake_chat(self, messages, model, temperature, max_tokens):
         if "кавычки" in messages[1]["content"]:
@@ -52,6 +57,7 @@ def test_solution_end_to_end_with_fake_llm(data_dir, tmp_path, monkeypatch):
 
     monkeypatch.setattr(solution.LLMClient, "chat", fake_chat)
     monkeypatch.setattr(solution.LLMClient, "embed", lambda self, texts, model: (_ for _ in ()).throw(RuntimeError("no")))
+    monkeypatch.setattr(solution.LLMClient, "rerank", no_reranker)
     monkeypatch.setenv("LLM_BASE_URL", "http://fake/v1")
     output = tmp_path / "submission.csv"
     monkeypatch.setattr(sys, "argv", ["solution.py", "--data-dir", str(data_dir), "--output", str(output)])
@@ -65,6 +71,7 @@ def test_solution_end_to_end_with_fake_llm(data_dir, tmp_path, monkeypatch):
 def test_sample_is_reproducible(data_dir, tmp_path, monkeypatch):
     monkeypatch.setattr(solution.LLMClient, "chat", lambda self, *a: "ok")
     monkeypatch.setattr(solution.LLMClient, "embed", lambda self, texts, model: (_ for _ in ()).throw(RuntimeError("no")))
+    monkeypatch.setattr(solution.LLMClient, "rerank", no_reranker)
     monkeypatch.setenv("LLM_BASE_URL", "http://fake/v1")
     ids = []
     for _ in range(2):

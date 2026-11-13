@@ -58,33 +58,33 @@ class Settings:
     max_workers: int = field(default_factory=lambda: env_int("MAX_WORKERS", 4, 1, 16))
 
     # --- ручки для абляций ---
-    top_k: int = field(default_factory=lambda: env_int("RAG_TOP_K", 8, 1, 50))
+    top_k: int = field(default_factory=lambda: env_int("RAG_TOP_K", 12, 1, 50))
     # не больше стольких фрагментов от одного документа среди отобранных (0 — без лимита)
-    max_chunks_per_doc: int = field(default_factory=lambda: env_int("RAG_MAX_CHUNKS_PER_DOC", 0, 0, 50))
+    max_chunks_per_doc: int = field(default_factory=lambda: env_int("RAG_MAX_CHUNKS_PER_DOC", 4, 0, 50))
     use_embeddings: bool = field(default_factory=lambda: env_bool("RAG_USE_EMBEDDINGS", True))
     # chunks — модели отдаются только найденные фрагменты;
     # docs — найденные документы целиком, если они не длиннее full_doc_max_chars, иначе фрагменты.
     context_mode: str = field(default_factory=lambda: env("RAG_CONTEXT_MODE", default="docs"))
     full_doc_max_chars: int = field(default_factory=lambda: env_int("RAG_FULL_DOC_MAX_CHARS", 6000, 0, 1_000_000))
-    context_max_chars: int = field(default_factory=lambda: env_int("RAG_CONTEXT_MAX_CHARS", 12000, 2000, 1_000_000))
+    context_max_chars: int = field(default_factory=lambda: env_int("RAG_CONTEXT_MAX_CHARS", 24000, 2000, 1_000_000))
     # заголовок блока контекста: подпись из метаданных (вид, №, дата, стороны, статус) вместо имени файла
     meta_headers: bool = field(default_factory=lambda: env_bool("RAG_META_HEADERS", True))
     # все документы компании целиком в каждом запросе (свой бюджет), нормы — найденными фрагментами
-    corporate_full: bool = field(default_factory=lambda: env_bool("RAG_CORPORATE_FULL", True))
+    corporate_full: bool = field(default_factory=lambda: env_bool("RAG_CORPORATE_FULL", False))
     corporate_max_chars: int = field(default_factory=lambda: env_int("RAG_CORPORATE_MAX_CHARS", 40000, 0, 1_000_000))
     # к найденному документу компании — связанные целиком: доп. соглашения к договору, другие редакции
-    related_docs: bool = field(default_factory=lambda: env_bool("RAG_RELATED_DOCS", False))
+    related_docs: bool = field(default_factory=lambda: env_bool("RAG_RELATED_DOCS", True))
     # перечень всех документов базы (подписи из метаданных) в каждом запросе
     catalog: bool = field(default_factory=lambda: env_bool("RAG_CATALOG", True))
     # контекст второй попытки, если первая генерация не удалась
     fallback_context_chars: int = field(default_factory=lambda: env_int("RAG_FALLBACK_CONTEXT_CHARS", 5000, 1000, 100_000))
     # реранкер: rerank_pool лучших фрагментов после RRF -> RERANKER_MODEL -> rerank_top_n в контекст
-    rerank: bool = field(default_factory=lambda: env_bool("RAG_RERANK", False))
+    rerank: bool = field(default_factory=lambda: env_bool("RAG_RERANK", True))
     rerank_pool: int = field(default_factory=lambda: env_int("RAG_RERANK_POOL", 50, 2, 200))
-    rerank_top_n: int = field(default_factory=lambda: env_int("RAG_RERANK_TOP_N", 6, 1, 50))
+    rerank_top_n: int = field(default_factory=lambda: env_int("RAG_RERANK_TOP_N", 12, 1, 50))
     # реранкер оценивает куски фрагмента до стольких символов (оценка фрагмента — лучший кусок),
     # в контекст идёт фрагмент целиком; 0 — реранкер видит фрагменты целиком
-    rerank_piece_chars: int = field(default_factory=lambda: env_int("RAG_RERANK_PIECE_CHARS", 0, 0, 10_000))
+    rerank_piece_chars: int = field(default_factory=lambda: env_int("RAG_RERANK_PIECE_CHARS", 600, 0, 10_000))
     rerank_timeout: float = field(default_factory=lambda: env_float("RAG_RERANK_TIMEOUT", 30.0, 1.0, 300.0))
     # запасные идентификаторы, если прокси не принимает RERANKER_MODEL (на платформе — Qwen3 Reranker 8B)
     reranker_fallbacks: str = field(
