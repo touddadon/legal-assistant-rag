@@ -93,7 +93,7 @@ class Settings:
     # проверка ответа отдельным вызовом модели (выдумки, противоречия документам, ложное «нет в базе»)
     # и доработка по замечаниям: проверка -> доработка, не больше verify_max_revisions раз,
     # последняя доработка отдаётся без проверки
-    verify: bool = field(default_factory=lambda: env_bool("RAG_VERIFY", False))
+    verify: bool = field(default_factory=lambda: env_bool("RAG_VERIFY", True))
     verify_max_revisions: int = field(default_factory=lambda: env_int("RAG_VERIFY_MAX_REVISIONS", 2, 1, 5))
     # лимит токенов проверяющего: он рассуждает над всем контекстом, при 4096 ответ бывал пустым
     verify_max_tokens: int = field(default_factory=lambda: env_int("RAG_VERIFY_MAX_TOKENS", 8192, 256, 32768))
