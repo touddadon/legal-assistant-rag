@@ -18,6 +18,7 @@ from .decompose import (
     SUB_ANSWER_INSTRUCTION,
     build_compose_messages,
     build_planner_messages,
+    parse_search,
     build_retry_messages,
     find_unsupported,
     parse_plan,
@@ -202,8 +203,8 @@ class RAGPipeline:
         with self._lock:
             self.decompose_stats[name] += 1
 
-    def plan(self, question: str) -> list[SubQuestion] | None:
-        """Подвопросы от планировщика; None — планировщик сорвался или план негоден."""
+    def plan(self, question: str) -> tuple[list[SubQuestion] | None, list[str]]:
+        """Подвопросы от планировщика (None — сорвался или план негоден) и дополнительные поисковые запросы."""
         s = self.settings
         extra = {"reasoning_effort": s.planner_reasoning_effort} if s.planner_reasoning_effort not in ("", "default") else None
         try:
@@ -213,8 +214,8 @@ class RAGPipeline:
             )
         except Exception as exc:  # noqa: BLE001 — сбой планировщика любого рода: отвечаем прежним путём
             print(f"Планировщик не ответил: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
-            return None
-        return parse_plan(raw, s.decompose_max_parts)
+            return None, []
+        return parse_plan(raw, s.decompose_max_parts), parse_search(raw)
 
     def _time_left(self, reserve: int) -> bool:
         deadline = getattr(self.client, "deadline", None)
@@ -231,11 +232,12 @@ class RAGPipeline:
     def answer(self, question: str) -> str:
         """Составной вопрос (RAG_DECOMPOSE) — по частям; простой или при любом сбое — прежним путём."""
         s = self.settings
+        search: list[str] = []
         if s.decompose:
             if not self._time_left(s.decompose_reserve_sec):
                 self._decompose_stat("no_time")
             else:
-                subs = self.plan(question)
+                subs, search = self.plan(question)
                 if subs is None:
                     self._decompose_stat("plan_failed")
                 elif len(subs) == 1:
@@ -249,7 +251,7 @@ class RAGPipeline:
                     except Exception as exc:  # noqa: BLE001 — любой сбой по частям: отвечаем целиком
                         print(f"Ответ по частям не удался ({type(exc).__name__}: {exc}); отвечаю целиком", file=sys.stderr, flush=True)
                         self._decompose_stat("fallback")
-        return self.answer_single(question)
+        return self.answer_single(question, search if s.extra_queries else [])
 
     def answer_by_parts(self, question: str, subs: list[SubQuestion]) -> str:
         """Каждый подвопрос: свой поиск (меньше фрагментов), свой ответ в JSON; затем сборка.
@@ -305,9 +307,18 @@ class RAGPipeline:
         again.status = "unverified"
         return again
 
-    def answer_single(self, question: str) -> str:
-        """Цепочка: полный контекст -> короткий контекст с запасом токенов -> цитата без модели."""
+    def answer_single(self, question: str, search: list[str] | tuple[str, ...] = ()) -> str:
+        """Цепочка: полный контекст -> короткий контекст с запасом токенов -> цитата без модели.
+        search — дополнительные запросы планировщика: каждый даёт RAG_EXTRA_QUERY_TOP_N своих лучших фрагментов
+        (свой поиск и реранк) в конец выдачи — например, норму закона к вопросу о договоре."""
         hits = self.retrieve(question)
+        seen = {h.chunk.chunk_id for h in hits}
+        for query in search:
+            for hit in self.retrieve(query, keep=self.settings.extra_query_top_n):
+                if hit.chunk.chunk_id not in seen:
+                    seen.add(hit.chunk.chunk_id)
+                    hits.append(hit)
+                    self._decompose_stat("search_added")
         if not hits:
             self._count("empty")
             return FALLBACK_ANSWER

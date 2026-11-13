@@ -105,6 +105,10 @@ class Settings:
     decompose_context_chars: int = field(default_factory=lambda: env_int("RAG_DECOMPOSE_CONTEXT_CHARS", 24000, 2000, 1_000_000))
     # проверка ссылок подответа по его контексту без модели: не нашлись — один повтор, затем отметка для сборщика
     decompose_check: bool = field(default_factory=lambda: env_bool("RAG_DECOMPOSE_CHECK", True))
+    # дополнительные поисковые запросы планировщика (норма закона к вопросу о договоре и т. п.): у каждого свой поиск
+    # и реранк, extra_query_top_n лучших фрагментов добавляются к выдаче простого вопроса
+    extra_queries: bool = field(default_factory=lambda: env_bool("RAG_EXTRA_QUERIES", True))
+    extra_query_top_n: int = field(default_factory=lambda: env_int("RAG_EXTRA_QUERY_TOP_N", 3, 1, 12))
     # у планировщика свой лимит токенов и reasoning_effort: при 4096 рассуждение съедало ответ
     planner_max_tokens: int = field(default_factory=lambda: env_int("RAG_PLANNER_MAX_TOKENS", 8192, 256, 32768))
     planner_reasoning_effort: str = field(default_factory=lambda: env("RAG_PLANNER_REASONING_EFFORT", default="low"))

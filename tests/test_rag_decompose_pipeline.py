@@ -256,3 +256,27 @@ def test_parts_and_composer_get_no_memory_acts_rule(tmp_path, monkeypatch):
     client = ScriptedClient()
     run(tmp_path, monkeypatch, client, RAG_NO_MEMORY_ACTS=0, RAG_DECOMPOSE_CHECK=0)
     assert NO_MEMORY_ACTS_RULE not in client.calls[-1][1][0]["content"]
+
+
+def test_planner_search_queries_add_fragments_to_a_simple_question(tmp_path, monkeypatch):
+    plan = '{"subquestions": [{"q": "Договор с НДС 20% правильный?"}], "search": ["налоговая ставка 22 процента"]}'
+    kb = tmp_path / "kb.zip"
+    with zipfile.ZipFile(kb, "w") as archive:
+        archive.writestr("документы__Договор.txt", "ДОГОВОР ПОСТАВКИ № П-1\n2.1. Цена включает НДС 20%.")
+        archive.writestr("законы__НК_ст164.txt", "Статья 164. Налоговые ставки\n3. Налогообложение производится по налоговой ставке 22 процента.")
+        # на базе из двух документов idf у BM25 нулевой — нужны ещё документы
+        archive.writestr("документы__Аренда.txt", "ДОГОВОР АРЕНДЫ № А-1\n3.1. Арендная плата 450 000 рублей в месяц.")
+        archive.writestr("законы__ТК_ст70.txt", "Статья 70. Испытание\nСрок испытания не может превышать трех месяцев.")
+    monkeypatch.setenv("RAG_USE_EMBEDDINGS", "0")
+    monkeypatch.setenv("RAG_DECOMPOSE", "1")
+    monkeypatch.setenv("RAG_RERANK", "0")
+    monkeypatch.setenv("RAG_TOP_K", "1")
+    monkeypatch.setenv("RAG_MAX_CHUNKS_PER_DOC", "0")
+    for flag, expected in (("1", True), ("0", False)):
+        monkeypatch.setenv("RAG_EXTRA_QUERIES", flag)
+        client = ScriptedClient(plan=plan)
+        pipeline = RAGPipeline(Settings(), client)
+        pipeline.build(kb)
+        pipeline.answer("В договоре цена включает НДС 20%. Договор правильный?")
+        assert ("налоговой ставке 22 процента" in client.calls[-1][1][-1]["content"]) is expected
+        assert (pipeline.decompose_stats["search_added"] > 0) is expected

@@ -53,3 +53,19 @@ def test_compose_instruction_forbids_sources_line_and_limits_length():
 
     assert "«Источники: …»" in COMPOSE_INSTRUCTION and "отдельной строки" in COMPOSE_INSTRUCTION
     assert "Не длиннее 120 слов" in COMPOSE_INSTRUCTION
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ('{"subquestions": [{"q": "A?"}], "search": ["ставка НДС ст. 164 НК РФ"]}', ["ставка НДС ст. 164 НК РФ"]),
+        ('{"subquestions": [{"q": "A?"}], "search": "один запрос"}', ["один запрос"]),
+        ('{"subquestions": [{"q": "A?"}], "search": ["a", "a", "b", "c"]}', ["a", "b"]),  # без повторов, не больше 2
+        ('{"subquestions": [{"q": "A?"}]}', []),
+        ("не JSON", []),
+    ],
+)
+def test_parse_search(text, expected):
+    from legal_rag.decompose import parse_search
+
+    assert parse_search(text) == expected
