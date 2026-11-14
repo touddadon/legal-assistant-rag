@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 
 from .chunking import Chunk, chunk_search_text
+from .dates import DATE_RULE
 from .kb import KBDocument
 from .metadata import CORPORATE
 from .retrieval import Hit, tokenize
@@ -83,6 +84,20 @@ SYSTEM_PROMPT = """
   достаточного подтверждения».
 """
 
+# RAG_NO_MEMORY_ACTS: правило 17 — не называть по памяти акты и статьи, которых нет в базе.
+# Самая частая выдумка у судьи bench: «в базе нет 255-ФЗ», «ст. 333.21 НК РФ в перечне отсутствует».
+NO_MEMORY_ACTS_RULE = """17. Называй только те законы, кодексы, статьи, пункты и номера федеральных законов, которые есть
+    в приведённых документах или в перечне базы знаний. Не называй по памяти акты и статьи, которых
+    в базе нет, — даже чтобы сказать, что их нет, и даже в отказе или в скобках «например». Вместо
+    «в базе нет ст. 196 ГК РФ» пиши «в базе знаний нет нормы о сроке исковой давности»."""
+SYSTEM_PROMPT_NO_MEMORY_ACTS = SYSTEM_PROMPT.replace(
+    "    норму или пункт документа из базы, которые это запрещают, если они есть.\n",
+    "    норму или пункт документа из базы, которые это запрещают, если они есть.\n" + NO_MEMORY_ACTS_RULE + "\n",
+    1,
+)
+assert SYSTEM_PROMPT_NO_MEMORY_ACTS != SYSTEM_PROMPT
+
+
 FALLBACK_ANSWER = (
     "В предоставленной базе знаний не удалось найти сведения для ответа на этот вопрос, "
     "поэтому дать обоснованный ответ по документам нельзя."
@@ -123,6 +138,7 @@ def build_context(
     corporate_full: bool = False,
     corporate_max_chars: int = 40000,
     related: dict[int, list[int]] | None = None,
+    notes: dict[int, str] | None = None,
 ) -> str:
     """Группирует найденные фрагменты по документам в порядке релевантности.
 
@@ -161,6 +177,8 @@ def build_context(
     for doc_id in order:
         doc = docs[doc_id]
         header = f"=== Документ {len(blocks) + 1}: {doc_header(doc, meta_headers)} ===\n"
+        if notes and notes.get(doc_id):
+            header += f"Даты: {notes[doc_id]}\n"
         if doc_id in corporate_set:
             block = header + doc.text
             if corporate_used + len(block) <= corporate_max_chars:
@@ -204,16 +222,38 @@ def build_catalog(docs: dict[int, KBDocument] | list[KBDocument]) -> str:
     return "\n".join(sections)
 
 
-def build_messages(question: str, context: str, today: date | None = None, catalog: str = "") -> list[dict]:
+def system_prompt(no_memory_acts: bool = False, date_rule: bool = False, today: date | None = None) -> str:
+    """Системный промпт с включёнными правилами: 17 (акты по памяти) и правило о датах."""
+    system = SYSTEM_PROMPT_NO_MEMORY_ACTS if no_memory_acts else SYSTEM_PROMPT
+    if date_rule:
+        system += DATE_RULE.format(today=(today or date.today()).strftime("%d.%m.%Y"))
+    return system
+
+
+def build_messages(
+    question: str,
+    context: str,
+    today: date | None = None,
+    catalog: str = "",
+    date_rule: bool = False,
+    period_label: str = "",
+    no_memory_acts: bool = False,
+) -> list[dict]:
+    """date_rule: сегодняшняя дата и правило о датах в системном промпте (RAG_DATE_NOTES);
+    period_label: дата или период, на которые задан вопрос, — строкой в сообщении пользователя;
+    no_memory_acts: правило 17 — не называть по памяти акты, которых нет в базе (RAG_NO_MEMORY_ACTS)."""
     today = today or date.today()
     catalog_part = f"Перечень всех документов базы знаний:\n{catalog}\n\n{CATALOG_NOTE}\n\n" if catalog else ""
+    period_part = f"Дата, на которую задан вопрос: {period_label}.\n\n" if period_label else ""
     user = (
         f"Сегодня {today.strftime('%d.%m.%Y')}.\n\n"
+        f"{period_part}"
         f"{catalog_part}"
         f"Документы из базы знаний:\n\n{context}\n\n"
         f"Вопрос:\n{question}"
     )
-    return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
+    system = system_prompt(no_memory_acts, date_rule, today)
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
 def extractive_answer(question: str, hits: list[Hit], docs: dict[int, KBDocument], max_chars: int = 600) -> str:

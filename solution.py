@@ -108,6 +108,8 @@ def main() -> int:
         flush=True,
     )
     print(f"Как получены ответы: {dict(pipeline.outcomes)}", flush=True)
+    if settings.decompose or settings.answer_check:
+        print(f"Декомпозиция и проверка ссылок: {dict(pipeline.decompose_stats)}", flush=True)
     if settings.rerank:
         print(f"Реранкер ({pipeline.reranker_model}): {dict(pipeline.rerank_stats)}", flush=True)
     if pending:  # зависшие запросы не должны держать процесс после записи файла
