@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .chunking import chunk_documents, rerank_pieces
 from .config import Settings
+from .dialogue import dialogue_query
 from .decompose import (
     SubAnswer,
     SubQuestion,
@@ -178,15 +179,20 @@ class RAGPipeline:
         assert self.retriever is not None, "сначала build()"
         s = self.settings
         cap = s.max_chunks_per_doc
+        # диалог: вес последней реплике и окну вокруг неё, вся история — с меньшим весом (RAG_DIALOGUE_QUERY)
+        dq = dialogue_query(question) if s.dialogue_query else None
+        queries = dq.weighted if dq else [(question, 1.0)]
+        if dq:
+            self._decompose_stat("dialogue_query")
         if not s.rerank:
             keep = keep or s.top_k
             # с лимитом на документ берём выдачу шире, чтобы было чем заменить отсеянное
-            ranked = self.retriever.search(question, keep * 4 if cap else keep)
+            ranked = self.retriever.search_weighted(queries, keep * 4 if cap else keep)
             return select_hits(ranked, keep, cap)
         keep = keep or s.rerank_top_n
-        pool = self.retriever.search(question, max(s.rerank_pool, keep))
+        pool = self.retriever.search_weighted(queries, max(s.rerank_pool, keep))
         # у реранкера просим с запасом: часть лучших может отсеять лимит на документ
-        ranked = self._rerank(question, pool, len(pool) if cap else keep)
+        ranked = self._rerank(dq.rerank if dq else question, pool, len(pool) if cap else keep)
         return select_hits(ranked, keep, cap)
 
     def context(self, hits: list[Hit], max_chars: int | None = None, notes: dict[int, str] | None = None) -> str:
