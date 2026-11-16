@@ -69,6 +69,22 @@
     .send:disabled { opacity: .5; cursor: wait; }
     .hint { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-top: 4px; }
     #fileInput { display: none; }
+    .docs li.doc-link { cursor: pointer; }
+    .docs li.doc-link:hover span:first-child { color: var(--blue); }
+    .source-head button { background: none; border: 0; padding: 0; color: var(--blue); cursor: pointer; text-align: left; font: inherit; }
+    .source-head button:hover { text-decoration: underline; }
+    /* просмотр документа */
+    .viewer { position: fixed; inset: 0; display: none; justify-content: flex-end; background: rgba(40, 40, 40, .25); z-index: 10; }
+    .viewer.open { display: flex; }
+    .viewer-panel { width: min(720px, 100%); height: 100%; background: var(--card); border-left: 1px solid var(--bg2); display: flex; flex-direction: column; }
+    .viewer-head { display: flex; gap: 12px; align-items: baseline; padding: 16px 20px 12px; border-bottom: 1px solid var(--bg1); }
+    .viewer-title { flex: 1; font-weight: 600; color: var(--fg); }
+    .viewer-meta { color: var(--muted); font-family: var(--mono); font-size: 12px; padding: 0 20px 8px; }
+    .viewer-body { overflow: auto; padding: 8px 20px 24px; }
+    .viewer-frag { padding: 8px 10px; margin: 0 -10px; border-radius: 4px; white-space: pre-wrap; font-size: 15px; }
+    .viewer-frag .num { font-family: var(--mono); font-size: 11px; color: var(--muted); display: block; }
+    .viewer-frag.cited { background: #fabd2f33; border-left: 3px solid var(--yellow); }
+    .viewer-frag mark { background: #fabd2f99; color: inherit; padding: 1px 0; }
   </style>
 </head>
 <body>
@@ -93,6 +109,13 @@
         <button class="send" id="sendButton" type="submit">отправить</button>
       </form>
       <div class="hint">Enter — отправить · Shift+Enter — новая строка</div>
+    </div>
+  </div>
+  <div class="viewer" id="viewer" role="dialog" aria-modal="true" aria-labelledby="viewerTitle">
+    <div class="viewer-panel">
+      <div class="viewer-head"><span class="viewer-title" id="viewerTitle"></span><button class="link" type="button" onclick="closeDocument()">закрыть ✕</button></div>
+      <div class="viewer-meta" id="viewerMeta"></div>
+      <div class="viewer-body" id="viewerBody"></div>
     </div>
   </div>
   <script>
@@ -165,7 +188,7 @@
           : `<div class="quote excerpt" title="Модель не дала дословной цитаты — показано начало фрагмента">${esc(c.exact_quote)}</div>`;
         const fragment = c.fragment && c.fragment.trim() !== c.exact_quote.trim()
           ? `<details class="frag"><summary>фрагмент целиком</summary><div class="fragment">${highlight(c.fragment, c.quote_verified ? c.exact_quote : '')}</div></details>` : '';
-        return `<div class="source"><div class="source-head">[${i + 1}] ${esc(prettyTitle(c.title))}${where ? ` <span class="where">${esc(where)}</span>` : ''}</div>${quote}${fragment}</div>`;
+        return `<div class="source"><div class="source-head">[${i + 1}] <button type="button" title="Открыть документ" data-doc="${esc(c.document_id)}" data-chunk="${esc(c.chunk_id)}" data-quote="${c.quote_verified ? esc(c.exact_quote) : ''}">${esc(prettyTitle(c.title))}</button>${where ? ` <span class="where">${esc(where)}</span>` : ''}</div>${quote}${fragment}</div>`;
       }).join('');
       return `<div class="sources"><div class="sources-title">источники</div>${items}</div>`;
     }
@@ -206,6 +229,7 @@
         const note = result.status === 'INSUFFICIENT_EVIDENCE' ? '<div class="note">в базе не нашлось подтверждений</div>'
           : (result.limitations || []).map((l) => `<div class="note">${esc(l)}</div>`).join('');
         pending.innerHTML = `<div class="role">ассистент</div><div class="text">${renderText(result.answer)}</div>${note}${renderSources(result.citations)}`;
+        pending.querySelectorAll('[data-doc]').forEach((b) => b.addEventListener('click', () => openDocument(b.dataset.doc, b.dataset.chunk, b.dataset.quote)));
         history.push({role: 'user', content: question}, {role: 'assistant', content: result.answer});
       } catch (error) {
         pending.innerHTML = `<div class="role">ассистент</div><div class="text error">${esc(error.message)}</div>`;
@@ -220,12 +244,38 @@
         const documents = await request('/documents');
         $('docsToggle').textContent = `документы (${documents.length})`;
         $('docList').innerHTML = documents.length
-          ? documents.map((d) => `<li><span title="${esc(d.filename)}">${esc(prettyTitle(d.title))}</span><span class="meta">${d.chunks} фр.</span></li>`).join('')
+          ? documents.map((d) => `<li class="doc-link" data-doc="${esc(d.id)}"><span title="${esc(d.filename)}">${esc(prettyTitle(d.title))}</span><span class="meta">${d.chunks} фр.</span></li>`).join('')
           : '<li><span>База пуста — добавьте документы.</span></li>';
+        $('docList').querySelectorAll('[data-doc]').forEach((li) => li.addEventListener('click', () => openDocument(li.dataset.doc)));
       } catch (error) {
         $('docList').innerHTML = `<li><span class="error">${esc(error.message)}</span></li>`;
       }
     }
+    // Документ целиком по фрагментам; cited — фрагмент, на который сослался ответ (подсвечен, прокручен к нему),
+    // quote — выверенная цитата из него (выделена внутри фрагмента).
+    async function openDocument(id, cited, quote) {
+      $('viewer').classList.add('open');
+      $('viewerTitle').textContent = 'Загрузка…'; $('viewerMeta').textContent = ''; $('viewerBody').innerHTML = '';
+      try {
+        const data = await request(`/documents/${encodeURIComponent(id)}/fragments`);
+        const d = data.document;
+        $('viewerTitle').textContent = prettyTitle(d.title);
+        $('viewerMeta').textContent = [d.filename, d.version !== 'unknown' && `ред. ${d.version}`, `${data.fragments.length} фрагм.`].filter(Boolean).join(' · ');
+        $('viewerBody').innerHTML = data.fragments.map((f) => {
+          const where = [f.article && `ст. ${f.article}`, f.paragraph && `п. ${f.paragraph}`, f.page && `стр. ${f.page}`].filter(Boolean).join(', ');
+          return `<div class="viewer-frag${f.chunk_id === cited ? ' cited' : ''}" id="frag-${esc(f.chunk_id)}"><span class="num">#${f.ordinal + 1}${where ? ' · ' + esc(where) : ''}</span>${f.chunk_id === cited ? highlight(f.text, quote || '') : esc(f.text)}</div>`;
+        }).join('');
+        const target = cited && ($('viewerBody').querySelector('mark') || document.getElementById(`frag-${cited}`));
+        if (target) target.scrollIntoView({block: 'center'});
+      } catch (error) {
+        $('viewerTitle').textContent = 'Ошибка';
+        $('viewerBody').innerHTML = `<div class="error">${esc(error.message)}</div>`;
+      }
+    }
+    function closeDocument() { $('viewer').classList.remove('open'); }
+    $('viewer').addEventListener('click', (e) => { if (e.target.id === 'viewer') closeDocument(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDocument(); });
+
     function toggleDocs() { $('docs').classList.toggle('open'); }
 
     async function uploadDocument() {

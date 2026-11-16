@@ -34,6 +34,10 @@ def test_upload_search_and_delete():
         search = client.post("/search", headers=headers, json={"query": "Bank request report"})
         assert search.status_code == 200
         assert search.json()["results"]
+        fragments = client.get(f"/documents/{document_id}/fragments", headers=headers).json()
+        assert fragments["document"]["id"] == document_id
+        assert [f["chunk_id"] for f in fragments["fragments"]] == [r["chunk_id"] for r in search.json()["results"] if r["document_id"] == document_id]
+        assert client.get("/documents/missing/fragments", headers=headers).status_code == 404
         assert client.delete(f"/documents/{document_id}", headers=headers).status_code == 204
 
 

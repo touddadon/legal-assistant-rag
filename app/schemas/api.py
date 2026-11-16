@@ -79,3 +79,17 @@ class DocumentResponse(BaseModel):
     owner: str
     scanned: bool = False
     chunks: int = 0
+
+
+class Fragment(BaseModel):
+    chunk_id: str
+    ordinal: int
+    text: str
+    page: int | None = None
+    article: str | None = None
+    paragraph: str | None = None
+
+
+class DocumentFragments(BaseModel):
+    document: DocumentResponse
+    fragments: list[Fragment]
