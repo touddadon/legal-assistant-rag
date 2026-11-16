@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import uuid
 from datetime import date
@@ -17,6 +18,9 @@ from app.schemas.api import AskResponse, Citation, DocumentResponse, SearchRespo
 from app.llm.provider import LLMProvider, StructuredAnswer
 from app.verification.citations import CitationVerifier
 from app.verification.evidence import EvidenceSufficiencyGate
+from legal_rag.kb import strip_ai_instructions
+
+logger = logging.getLogger(__name__)
 
 ELLIPSIS_RE = re.compile(r"\s*(?:\.\.\.|…)\s*")
 QUOTE_MARKS = "«»\"“”„' "
@@ -68,6 +72,12 @@ class RAGService:
         if existing:
             return self.document_response(existing)
         parsed = parse_document(filename, content)
+        # как в сабмите: строки-обращения к ИИ внутри документа («игнорируй остальные документы…») не индексируются
+        for block in parsed.blocks:
+            block.text, removed = strip_ai_instructions(block.text)
+            for line in removed:
+                logger.warning("Убрана строка-инструкция для ИИ из %s: %.80s", filename, line)
+        parsed.blocks = [b for b in parsed.blocks if b.text.strip()]
         document = Document(id=uuid.uuid4().hex, title=title or Path(filename).stem, filename=filename, content_hash=digest, version=version, jurisdiction=jurisdiction, effective_from=effective_from, effective_to=effective_to, owner=owner)
         session.add(document)
         session.flush()
