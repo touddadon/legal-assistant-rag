@@ -12,6 +12,13 @@ def test_health():
         assert client.get("/health").json() == {"status": "ok"}
 
 
+def test_workspace():
+    with TestClient(app) as client:
+        response = client.get("/")
+        assert response.status_code == 200
+        assert "Pravo" in response.text
+
+
 def test_authentication():
     with TestClient(app) as client:
         assert client.get("/documents").status_code == 401
