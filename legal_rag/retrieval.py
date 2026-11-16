@@ -104,14 +104,19 @@ class HybridRetriever:
         return [int(i) for i in np.argsort(-(self.vectors @ q[0]))[:k]]
 
     def search(self, query: str, top_k: int = 8) -> list[Hit]:
-        bm25 = self.bm25_ranking(query)
-        dense = self.dense_ranking(query)
+        return self.search_weighted([(query, 1.0)], top_k)
+
+    def search_weighted(self, queries: list[tuple[str, float]], top_k: int = 8) -> list[Hit]:
+        """RRF по BM25 и плотному поиску для нескольких запросов: вклад запроса умножается на его вес."""
         fused: dict[int, Hit] = {}
-        for name, ranking in (("bm25_rank", bm25), ("dense_rank", dense)):
-            for rank, idx in enumerate(ranking):
-                hit = fused.setdefault(idx, Hit(self.chunks[idx], 0.0))
-                hit.score += 1.0 / (self.rrf_k + rank + 1)
-                setattr(hit, name, rank)
+        for query, weight in queries:
+            for name, ranking in (("bm25_rank", self.bm25_ranking(query)), ("dense_rank", self.dense_ranking(query))):
+                for rank, idx in enumerate(ranking):
+                    hit = fused.setdefault(idx, Hit(self.chunks[idx], 0.0))
+                    hit.score += weight / (self.rrf_k + rank + 1)
+                    best = getattr(hit, name)
+                    if best is None or rank < best:
+                        setattr(hit, name, rank)
         return sorted(fused.values(), key=lambda h: -h.score)[:top_k]
 
 
