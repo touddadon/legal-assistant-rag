@@ -23,7 +23,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title=settings.app_name, version="0.1.0", description="Evidence-grounded legal RAG assistant")
+app = FastAPI(title=settings.app_name, version="0.1.0", description="Evidence-grounded legal RAG assistant", lifespan=lifespan)
 app.include_router(routes.router)
 
 

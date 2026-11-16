@@ -62,3 +62,8 @@ def test_ingest_drops_lines_addressed_to_ai():
         texts = " ".join(r["text"] for r in found if r["document_id"] == document_id)
         assert "Срок хранения" in texts and "ИИ-АССИСТЕНТА" not in texts
         client.delete(f"/documents/{document_id}", headers=headers)
+
+
+def test_ready_after_startup():
+    with TestClient(app) as client:
+        assert client.get("/ready").json() == {"status": "ready"}
