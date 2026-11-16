@@ -28,3 +28,15 @@ def test_flat_archive_runs():
     assert "solution.py" in files and "requirements.txt" in files
     assert all("/" not in name for name in files)
     build.smoke_test(files)
+
+
+def test_prototype_archive_refuses_secrets_and_data():
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parent.parent / "scripts" / "build_prototype.py"
+    spec = importlib.util.spec_from_file_location("build_prototype", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.forbidden(".env") and module.forbidden("knowledge-base/a.txt") and module.forbidden("data/legal.db")
+    assert not module.forbidden(".env.example") and not module.forbidden("app/main.py")

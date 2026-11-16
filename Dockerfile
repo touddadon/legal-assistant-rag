@@ -11,6 +11,7 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
+COPY legal_rag ./legal_rag
 COPY README.md LICENSE ./
 
 RUN useradd --create-home --uid 10001 appuser \

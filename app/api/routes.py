@@ -10,7 +10,7 @@ from app.core.config import settings
 from app.models.entities import Document
 from app.rag.service import RAGService
 from app.retrieval.hybrid import HybridRetriever
-from app.schemas.api import AskRequest, AskResponse, DocumentResponse, SearchRequest, SearchResponse
+from app.schemas.api import AskRequest, AskResponse, DocumentFragments, DocumentResponse, Fragment, SearchRequest, SearchResponse
 from app.storage.db import SessionLocal, session_scope
 
 router = APIRouter()
@@ -69,6 +69,16 @@ def document_metadata(document_id: str, owner: str = Depends(auth), db: Session 
     return RAGService(None).document_response(document)
 
 
+@router.get("/documents/{document_id}/fragments", response_model=DocumentFragments)
+def document_fragments(document_id: str, owner: str = Depends(auth), db: Session = Depends(get_db)):
+    """Документ целиком — по фрагментам, как он проиндексирован: для просмотра источника в интерфейсе."""
+    document = db.get(Document, document_id)
+    if not document or document.owner != owner:
+        raise HTTPException(status_code=404, detail="Документ не найден")
+    fragments = [Fragment(chunk_id=c.id, ordinal=c.ordinal, text=c.text, page=c.page, article=c.article, paragraph=c.paragraph) for c in sorted(document.chunks, key=lambda c: c.ordinal)]
+    return DocumentFragments(document=RAGService(None).document_response(document), fragments=fragments)
+
+
 @router.delete("/documents/{document_id}", status_code=204)
 def delete_document(document_id: str, owner: str = Depends(auth), db: Session = Depends(get_db), app_service: RAGService = Depends(get_service)):
     if not app_service.delete(db, document_id, owner):
@@ -82,4 +92,5 @@ def search(request: SearchRequest, owner: str = Depends(auth), app_service: RAGS
 
 @router.post("/ask", response_model=AskResponse)
 async def ask(request: AskRequest, owner: str = Depends(auth), app_service: RAGService = Depends(get_service)):
-    return await app_service.ask(request.question, request.top_k, owner, request.jurisdiction, request.as_of)
+    history = [(turn.role, turn.content) for turn in request.history]
+    return await app_service.ask(request.question, request.top_k, owner, request.jurisdiction, request.as_of, history)
