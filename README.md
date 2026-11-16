@@ -11,9 +11,12 @@
 ## Запуск через Docker
 
 ```bash
-cp .env.example .env
+cp .env.example .env          # заполнить LLM_BASE_URL / LLM_MODEL / LLM_API_KEY
+mkdir -p knowledge-base       # положить сюда документы базы знаний (TXT, DOCX, PDF, HTML)
 docker compose up --build
 ```
+
+Документы из `./knowledge-base` загружаются при старте (`KB_PATH`); повторный запуск их не дублирует.
 
 Единственный компонент слушает порт `8000`. Swagger: `http://127.0.0.1:8000/docs`. Остановка: `docker compose down`; данные сохраняются в volume `legal-assistant-data`.
 
@@ -31,6 +34,7 @@ docker compose up --build
 | `DATA_DIR` | SQLite и данные индексов | `./data` |
 | `INDEX_DIR` | каталог индексов | `${DATA_DIR}/indexes` |
 | `MAX_UPLOAD_BYTES` | лимит загрузки | `20971520` |
+| `KB_PATH` | каталог или ZIP с документами для загрузки при старте | пусто; в Docker — `./knowledge-base` |
 | `LLM_BASE_URL` | base URL OpenAI-compatible Chat Completions | пусто |
 | `LLM_MODEL` | имя модели внешнего сервиса | пусто |
 | `LLM_API_KEY` | ключ внешнего LLM-провайдера | пусто |

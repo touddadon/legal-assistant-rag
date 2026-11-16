@@ -8,6 +8,7 @@ from fastapi.responses import FileResponse
 
 from app.api import routes
 from app.core.config import settings
+from app.ingestion.preload import preload_knowledge_base
 from app.rag.service import RAGService
 from app.retrieval.hybrid import HybridRetriever
 from app.storage.db import init_db, session_scope
@@ -19,7 +20,10 @@ async def lifespan(app: FastAPI):
     retriever = HybridRetriever()
     with session_scope() as session:
         retriever.rebuild(session)
-    routes.service = RAGService(retriever)
+    service = RAGService(retriever)
+    if settings.kb_path:
+        preload_knowledge_base(service, Path(settings.kb_path))
+    routes.service = service
     yield
 
 

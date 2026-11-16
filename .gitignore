@@ -32,3 +32,4 @@ dist/
 
 # Результаты локального бенчмарка
 bench/runs/
+knowledge-base/

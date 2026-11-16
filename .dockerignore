@@ -12,3 +12,7 @@ data
 *.sqlite
 *.sqlite3
 tests
+knowledge-base
+knowledge-base.zip
+dist
+bench

@@ -10,6 +10,8 @@ class Settings:
         self.data_dir = Path(os.getenv("DATA_DIR", "./data")).resolve()
         self.database_url = os.getenv("DATABASE_URL", f"sqlite:///{self.data_dir / 'legal.db'}")
         self.index_dir = Path(os.getenv("INDEX_DIR", str(self.data_dir / "indexes"))).resolve()
+        # каталог или ZIP с документами, которые загружаются при старте (пусто — не загружать)
+        self.kb_path = os.getenv("KB_PATH", "")
         self.max_upload_bytes = int(os.getenv("MAX_UPLOAD_BYTES", str(20 * 1024 * 1024)))
         self.api_key = os.getenv("API_KEY", "")
         self.embedding_dim = int(os.getenv("EMBEDDING_DIM", "256"))
