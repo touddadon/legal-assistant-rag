@@ -25,6 +25,10 @@ logger = logging.getLogger(__name__)
 ELLIPSIS_RE = re.compile(r"\s*(?:\.\.\.|…)\s*")
 QUOTE_MARKS = "«»\"“”„' "
 EXCERPT_CHARS = 400
+NO_EVIDENCE_ANSWER = (
+    "В базе знаний не нашлось положений, на которые можно опереться для ответа, поэтому вывод не делаю. "
+    "Я отвечаю на юридические вопросы по документам базы знаний: уточните документ, норму, контрагента или период."
+)
 # для поиска по уточнению («а у второго договора?») — несколько последних реплик пользователя
 SEARCH_USER_TURNS = 2
 
@@ -113,7 +117,7 @@ class RAGService:
             hits = merge_hits(hits, self.retriever.search(query, top_k, owner, jurisdiction, as_of), top_k)
         # уточнение само по себе может не пересекаться с фрагментами — пересечение считаем по запросу с историей
         decision = self.gate.evaluate(query, hits)
-        result = await self.llm.answer(question, decision.allowed, history) if decision.allowed else StructuredAnswer("Недостаточно доступных доказательств для надежного юридического вывода.")
+        result = await self.llm.answer(question, decision.allowed, history) if decision.allowed else StructuredAnswer(NO_EVIDENCE_ANSWER)
         citations = self.citations(result, decision.allowed)
         claims = [result.text] if decision.status != "INSUFFICIENT_EVIDENCE" and citations else []
         return AskResponse(question=question, status=decision.status.value, answer=result.text, claims=claims, citations=citations, missing_information=decision.missing, limitations=decision.limitations, retrieval_metadata={"returned": len(hits), "authorized": len(decision.allowed), "method": "BM25+semantic+RRF"}, request_id=uuid.uuid4().hex)
