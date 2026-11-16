@@ -14,11 +14,25 @@ from app.ingestion.parsers import parse_document
 from app.models.entities import Chunk, Document
 from app.retrieval.hybrid import HybridRetriever, SearchHit
 from app.schemas.api import AskResponse, Citation, DocumentResponse, SearchResponse, SearchResult
-from app.llm.provider import LLMProvider
+from app.llm.provider import LLMProvider, StructuredAnswer
 from app.verification.citations import CitationVerifier
 from app.verification.evidence import EvidenceSufficiencyGate
 
-CITED_ID_RE = re.compile(r"\[([0-9a-f]{8,64})\]")
+ELLIPSIS_RE = re.compile(r"\s*(?:\.\.\.|…)\s*")
+QUOTE_MARKS = "«»\"“”„' "
+EXCERPT_CHARS = 400
+
+
+def normalize(text: str) -> str:
+    return " ".join(text.lower().replace("ё", "е").split())
+
+
+def quote_in_text(quote: str, text: str) -> bool:
+    """Цитата есть во фрагменте дословно (с точностью до пробелов и регистра); «…» — пропуск внутри цитаты."""
+    parts = [normalize(p.strip(QUOTE_MARKS)) for p in ELLIPSIS_RE.split(quote)]
+    parts = [p for p in parts if p]
+    haystack = normalize(text)
+    return bool(parts) and all(p in haystack for p in parts)
 
 
 class RAGService:
@@ -64,17 +78,24 @@ class RAGService:
     async def ask(self, question: str, top_k: int, owner: str = "default", jurisdiction: str | None = None, as_of: date | None = None) -> AskResponse:
         hits = self.retriever.search(question, top_k, owner, jurisdiction, as_of)
         decision = self.gate.evaluate(question, hits)
-        answer = await self.llm.answer(question, decision.allowed) if decision.allowed else "Недостаточно доступных доказательств для надежного юридического вывода."
-        citations = []
-        for hit in self.cited_hits(answer, decision.allowed):
-            if self.citation_verifier.verify(hit).valid:
-                citations.append(Citation(document_id=hit.document.id, version=hit.document.version, chunk_id=hit.chunk.id, title=hit.document.title, page=hit.chunk.page, article=hit.chunk.article, paragraph=hit.chunk.paragraph, exact_quote=hit.chunk.text, source_reference=f"{hit.document.filename}#{hit.chunk.ordinal}"))
-        claims = [answer] if decision.status != "INSUFFICIENT_EVIDENCE" and citations else []
-        return AskResponse(question=question, status=decision.status.value, answer=answer, claims=claims, citations=citations, missing_information=decision.missing, limitations=decision.limitations, retrieval_metadata={"returned": len(hits), "authorized": len(decision.allowed), "method": "BM25+semantic+RRF"}, request_id=uuid.uuid4().hex)
+        result = await self.llm.answer(question, decision.allowed) if decision.allowed else StructuredAnswer("Недостаточно доступных доказательств для надежного юридического вывода.")
+        citations = self.citations(result, decision.allowed)
+        claims = [result.text] if decision.status != "INSUFFICIENT_EVIDENCE" and citations else []
+        return AskResponse(question=question, status=decision.status.value, answer=result.text, claims=claims, citations=citations, missing_information=decision.missing, limitations=decision.limitations, retrieval_metadata={"returned": len(hits), "authorized": len(decision.allowed), "method": "BM25+semantic+RRF"}, request_id=uuid.uuid4().hex)
 
-    @staticmethod
-    def cited_hits(answer: str, hits: list[SearchHit]) -> list[SearchHit]:
-        """Фрагменты, на которые модель сослалась как [chunk_id]; без ссылок (офлайн-режим) — все допущенные."""
-        cited = set(CITED_ID_RE.findall(answer))
-        referenced = [h for h in hits if h.chunk.id in cited]
-        return referenced or hits
+    def citations(self, result: StructuredAnswer, hits: list[SearchHit]) -> list[Citation]:
+        """Источники из структурированного ответа модели. Цитата, которой нет во фрагменте дословно,
+        заменяется началом фрагмента с quote_verified=False — выдуманный текст не показывается как цитата."""
+        citations: list[Citation] = []
+        seen: set[tuple[str, str]] = set()
+        for index, quote in result.sources:
+            hit = hits[index]
+            if not self.citation_verifier.verify(hit).valid:
+                continue
+            verified = quote_in_text(quote, hit.chunk.text)
+            text = quote if verified else hit.chunk.text[:EXCERPT_CHARS].rstrip() + ("…" if len(hit.chunk.text) > EXCERPT_CHARS else "")
+            if (hit.chunk.id, text) in seen:
+                continue
+            seen.add((hit.chunk.id, text))
+            citations.append(Citation(document_id=hit.document.id, version=hit.document.version, chunk_id=hit.chunk.id, title=hit.document.title, page=hit.chunk.page, article=hit.chunk.article, paragraph=hit.chunk.paragraph, exact_quote=text, quote_verified=verified, source_reference=f"{hit.document.filename}#{hit.chunk.ordinal}"))
+        return citations

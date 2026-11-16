@@ -59,22 +59,57 @@ def test_llm_provider_uses_retrying_client(monkeypatch):
     monkeypatch.setattr(settings, "llm_api_key", "k")
     calls = []
 
-    def fake_chat(self, messages, model, temperature, max_tokens):
-        calls.append(self.max_retries)
+    def fake_chat(self, messages, model, temperature, max_tokens, *, extra=None):
+        calls.append((self.max_retries, extra["response_format"]["type"]))
         if len(calls) == 1:
-            return "Ответ [doc-1-chunk]."
+            return '{"answer": "Ответ.", "sources": [{"fragment": 1, "quote": "текст"}]}'
         raise LLMError("down")
 
     monkeypatch.setattr(provider.LLMClient, "chat", fake_chat)
-    assert asyncio.run(provider.LLMProvider().answer("вопрос", [hit("текст")])) == "Ответ [doc-1-chunk]."
-    assert asyncio.run(provider.LLMProvider().answer("вопрос", [hit("текст")])) == provider.FAILED_ANSWER
-    assert calls == [3, 3]
+    first = asyncio.run(provider.LLMProvider().answer("вопрос", [hit("текст")]))
+    assert (first.text, first.sources) == ("Ответ.", [(0, "текст")])
+    failed = asyncio.run(provider.LLMProvider().answer("вопрос", [hit("текст")]))
+    assert (failed.text, failed.sources) == (provider.FAILED_ANSWER, [(0, "")])
+    assert calls == [(3, "json_schema"), (3, "json_schema")]
 
 
-def test_citations_are_limited_to_referenced_chunks():
+def test_parse_answer_takes_json_from_fences_and_drops_bad_sources():
+    from app.llm.provider import parse_answer
+
+    raw = """```json
+{"answer": "Срок — 5-е число [2].", "sources": [{"fragment": 2, "quote": "не позднее 5-го"}, {"fragment": 9, "quote": "x"}, {"fragment": "a"}, {"fragment": 2, "quote": "не позднее 5-го"}]}
+```"""
+    result = parse_answer(raw, fragments=3)
+    assert result.text == "Срок — 5-е число."
+    assert result.sources == [(1, "не позднее 5-го")]
+
+
+def test_parse_answer_without_json_keeps_text_without_ids():
+    from app.llm.provider import parse_answer
+
+    result = parse_answer("Срок оплаты — 5-е число [40f20cb26c6d432a].", fragments=1)
+    assert (result.text, result.sources) == ("Срок оплаты — 5-е число.", [])
+
+
+def test_quote_is_verified_against_fragment_text():
+    from app.rag.service import quote_in_text
+
+    text = "3.2. Арендная плата вносится ежемесячно,\nне позднее 5-го числа текущего месяца."
+    assert quote_in_text("«арендная плата вносится ежемесячно, не позднее 5-го числа»", text)
+    assert quote_in_text("Арендная плата вносится … текущего месяца", text)
+    assert not quote_in_text("не позднее 10-го числа", text)
+    assert not quote_in_text("", text)
+
+
+def test_citations_come_from_model_sources_and_unverified_quote_is_not_shown():
+    from app.llm.provider import StructuredAnswer
     from app.rag.service import RAGService
 
-    a, b = hit("первый", "aaaaaaaa"), hit("второй", "bbbbbbbb")
+    a, b = hit("первый фрагмент", "aaaaaaaa"), hit("второй фрагмент о сроке оплаты", "bbbbbbbb")
     a.chunk.id, b.chunk.id = "aaaaaaaa11", "bbbbbbbb22"
-    assert RAGService.cited_hits("Вывод [bbbbbbbb22].", [a, b]) == [b]
-    assert RAGService.cited_hits("Ответ без ссылок.", [a, b]) == [a, b]
+    service = RAGService(None)
+    citations = service.citations(StructuredAnswer("Ответ.", [(1, "о сроке оплаты"), (0, "выдуманная цитата")]), [a, b])
+    assert [(c.chunk_id, c.exact_quote, c.quote_verified) for c in citations] == [
+        ("bbbbbbbb22", "о сроке оплаты", True),
+        ("aaaaaaaa11", "первый фрагмент", False),
+    ]

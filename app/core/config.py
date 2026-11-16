@@ -18,6 +18,8 @@ class Settings:
         self.llm_api_key = os.getenv("LLM_API_KEY", "")
         self.llm_timeout = float(os.getenv("LLM_TIMEOUT", "30"))
         self.llm_temperature = float(os.getenv("LLM_TEMPERATURE", "0"))
+        # с запасом на рассуждения модели: обрезанный JSON не разобрать
+        self.llm_max_tokens = int(os.getenv("LLM_MAX_TOKENS", "4096"))
 
     def prepare_dirs(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
