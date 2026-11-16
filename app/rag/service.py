@@ -21,6 +21,26 @@ from app.verification.evidence import EvidenceSufficiencyGate
 ELLIPSIS_RE = re.compile(r"\s*(?:\.\.\.|…)\s*")
 QUOTE_MARKS = "«»\"“”„' "
 EXCERPT_CHARS = 400
+# для поиска по уточнению («а у второго договора?») — несколько последних реплик пользователя
+SEARCH_USER_TURNS = 2
+
+
+def dialogue_search_query(question: str, history: list[tuple[str, str]]) -> str:
+    """Запрос с контекстом диалога: предыдущие реплики пользователя + текущий вопрос."""
+    previous = [text for role, text in history if role == "user"][-SEARCH_USER_TURNS:]
+    return "\n".join([*previous, question])
+
+
+def merge_hits(primary: list[SearchHit], secondary: list[SearchHit], top_k: int) -> list[SearchHit]:
+    """По очереди из двух выдач без повторов: текущий вопрос не теряется за историей и наоборот."""
+    merged: list[SearchHit] = []
+    seen: set[str] = set()
+    for pair in zip(primary + [None] * len(secondary), secondary + [None] * len(primary)):
+        for hit in pair:
+            if hit is not None and hit.chunk.id not in seen:
+                seen.add(hit.chunk.id)
+                merged.append(hit)
+    return merged[:top_k]
 
 
 def normalize(text: str) -> str:
@@ -75,10 +95,15 @@ class RAGService:
         hits = self.retriever.search(question, top_k, owner, jurisdiction, as_of)
         return SearchResponse(results=[SearchResult(chunk_id=h.chunk.id, document_id=h.document.id, title=h.document.title, text=h.chunk.text, score=h.score, page=h.chunk.page, article=h.chunk.article, version=h.document.version) for h in hits], retrieval_metadata={"top_k": top_k, "returned": len(hits), "method": "BM25+hash-semantic+RRF"})
 
-    async def ask(self, question: str, top_k: int, owner: str = "default", jurisdiction: str | None = None, as_of: date | None = None) -> AskResponse:
+    async def ask(self, question: str, top_k: int, owner: str = "default", jurisdiction: str | None = None, as_of: date | None = None, history: list[tuple[str, str]] | None = None) -> AskResponse:
+        history = history or []
         hits = self.retriever.search(question, top_k, owner, jurisdiction, as_of)
-        decision = self.gate.evaluate(question, hits)
-        result = await self.llm.answer(question, decision.allowed) if decision.allowed else StructuredAnswer("Недостаточно доступных доказательств для надежного юридического вывода.")
+        query = dialogue_search_query(question, history)
+        if query != question:
+            hits = merge_hits(hits, self.retriever.search(query, top_k, owner, jurisdiction, as_of), top_k)
+        # уточнение само по себе может не пересекаться с фрагментами — пересечение считаем по запросу с историей
+        decision = self.gate.evaluate(query, hits)
+        result = await self.llm.answer(question, decision.allowed, history) if decision.allowed else StructuredAnswer("Недостаточно доступных доказательств для надежного юридического вывода.")
         citations = self.citations(result, decision.allowed)
         claims = [result.text] if decision.status != "INSUFFICIENT_EVIDENCE" and citations else []
         return AskResponse(question=question, status=decision.status.value, answer=result.text, claims=claims, citations=citations, missing_information=decision.missing, limitations=decision.limitations, retrieval_metadata={"returned": len(hits), "authorized": len(decision.allowed), "method": "BM25+semantic+RRF"}, request_id=uuid.uuid4().hex)

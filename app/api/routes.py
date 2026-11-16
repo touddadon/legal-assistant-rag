@@ -82,4 +82,5 @@ def search(request: SearchRequest, owner: str = Depends(auth), app_service: RAGS
 
 @router.post("/ask", response_model=AskResponse)
 async def ask(request: AskRequest, owner: str = Depends(auth), app_service: RAGService = Depends(get_service)):
-    return await app_service.ask(request.question, request.top_k, owner, request.jurisdiction, request.as_of)
+    history = [(turn.role, turn.content) for turn in request.history]
+    return await app_service.ask(request.question, request.top_k, owner, request.jurisdiction, request.as_of, history)

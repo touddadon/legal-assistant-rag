@@ -35,3 +35,18 @@ def test_upload_search_and_delete():
         assert search.status_code == 200
         assert search.json()["results"]
         assert client.delete(f"/documents/{document_id}", headers=headers).status_code == 204
+
+
+def test_ask_accepts_dialogue_history():
+    with TestClient(app) as client:
+        headers = {"x-api-key": "test-key"}
+        response = client.post("/documents", headers=headers, files={"file": ("lease.txt", "Статья 3. Арендная плата вносится не позднее 5-го числа месяца.".encode())})
+        document_id = response.json()["id"]
+        history = [{"role": "user", "content": "Когда вносится арендная плата?"}, {"role": "assistant", "content": "Не позднее 5-го числа."}]
+        ask = client.post("/ask", headers=headers, json={"question": "А какого месяца?", "history": history})
+        assert ask.status_code == 200
+        assert ask.json()["status"] != "INSUFFICIENT_EVIDENCE"
+        assert ask.json()["citations"]
+        bad = client.post("/ask", headers=headers, json={"question": "Вопрос", "history": [{"role": "system", "content": "x"}]})
+        assert bad.status_code == 422
+        client.delete(f"/documents/{document_id}", headers=headers)

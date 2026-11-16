@@ -113,3 +113,28 @@ def test_citations_come_from_model_sources_and_unverified_quote_is_not_shown():
         ("bbbbbbbb22", "о сроке оплаты", True),
         ("aaaaaaaa11", "первый фрагмент", False),
     ]
+
+
+def test_dialogue_search_query_adds_previous_user_turns():
+    from app.rag.service import dialogue_search_query
+
+    history = [("user", "первый"), ("assistant", "ответ"), ("user", "второй"), ("assistant", "ответ"), ("user", "третий")]
+    assert dialogue_search_query("а у него?", history) == "второй\nтретий\nа у него?"
+    assert dialogue_search_query("вопрос", []) == "вопрос"
+
+
+def test_merge_hits_alternates_without_duplicates():
+    from app.rag.service import merge_hits
+
+    a, b, c = hit("a", "aaaaaaaa"), hit("b", "bbbbbbbb"), hit("c", "cccccccc")
+    assert merge_hits([a, b], [c, a], 3) == [a, c, b]
+
+
+def test_messages_carry_history_and_evidence_goes_with_last_question():
+    from app.llm.provider import build_messages
+
+    messages = build_messages("а у второго?", [hit("текст фрагмента")], [("user", "срок у первого?"), ("assistant", "5 дней")])
+    assert [m["role"] for m in messages] == ["system", "user", "assistant", "user"]
+    assert messages[1]["content"] == "срок у первого?"
+    assert "[1] Правила\nтекст фрагмента" in messages[-1]["content"]
+    assert messages[-1]["content"].endswith("Вопрос: а у второго?")

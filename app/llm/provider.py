@@ -44,6 +44,10 @@ RESPONSE_FORMAT = {"type": "json_schema", "json_schema": {"name": "legal_answer"
 OFFLINE_ANSWER = "На основании доступных фрагментов надежный вывод не сформирован автоматически. Используйте приведенные цитаты и проверьте актуальную редакцию документа."
 FAILED_ANSWER = "Не удалось получить ответ языковой модели. Используйте приведенные цитаты и повторите запрос позже."
 
+# в промпт идут последние реплики диалога, длинные — обрезанными
+HISTORY_TURNS = 8
+HISTORY_TURN_CHARS = 3000
+
 FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.I)
 # ссылки на фрагменты, которые модель всё же вписала в текст: [3], [abc12345…]
 FRAGMENT_REF_RE = re.compile(r"\s*\[(?:\d{1,3}|[0-9a-f]{8,64})\]")
@@ -97,14 +101,22 @@ def parse_answer(raw: str, fragments: int) -> StructuredAnswer:
     return StructuredAnswer(FRAGMENT_REF_RE.sub("", data["answer"]).strip(), sources)
 
 
+def build_messages(question: str, hits: list[SearchHit], history: list[tuple[str, str]]) -> list[dict]:
+    """Система, прошлые реплики как обычный диалог, затем фрагменты и текущий вопрос.
+    Фрагменты подбираются под текущий вопрос, поэтому идут с ним, а не в системном сообщении."""
+    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    for role, text in history[-HISTORY_TURNS:]:
+        messages.append({"role": role, "content": text[:HISTORY_TURN_CHARS]})
+    prefix = "Продолжение диалога: отвечайте на последний вопрос с учётом предыдущих реплик.\n\n" if history else ""
+    messages.append({"role": "user", "content": f"{prefix}Фрагменты базы знаний:\n\n{build_evidence(hits)}\n\nВопрос: {question}"})
+    return messages
+
+
 class LLMProvider:
-    async def answer(self, question: str, hits: list[SearchHit]) -> StructuredAnswer:
+    async def answer(self, question: str, hits: list[SearchHit], history: list[tuple[str, str]] | None = None) -> StructuredAnswer:
         if not settings.llm_base_url or not settings.llm_model or not settings.llm_api_key:
             return StructuredAnswer(OFFLINE_ANSWER, fallback_sources(hits))
-        messages = [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": f"Фрагменты базы знаний:\n\n{build_evidence(hits)}\n\nВопрос: {question}"},
-        ]
+        messages = build_messages(question, hits, history or [])
         # Общий клиент из legal_rag: ограниченные повторы на 429 / 5xx / сетевых ошибках.
         client = LLMClient(settings.llm_base_url, settings.llm_api_key, timeout=settings.llm_timeout, max_retries=3)
         try:
