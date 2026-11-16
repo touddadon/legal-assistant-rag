@@ -113,6 +113,7 @@ def test_citations_come_from_model_sources_and_unverified_quote_is_not_shown():
         ("bbbbbbbb22", "о сроке оплаты", True),
         ("aaaaaaaa11", "первый фрагмент", False),
     ]
+    assert citations[0].fragment == "второй фрагмент о сроке оплаты"
 
 
 def test_dialogue_search_query_adds_previous_user_turns():

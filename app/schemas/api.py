@@ -22,6 +22,7 @@ class Citation(BaseModel):
     paragraph: str | None = None
     exact_quote: str
     quote_verified: bool = True  # False — модель не дала дословной цитаты, exact_quote — начало фрагмента
+    fragment: str | None = None  # весь текст фрагмента — чтобы развернуть цитату в интерфейсе
     source_reference: str | None = None
 
 

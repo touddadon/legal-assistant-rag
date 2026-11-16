@@ -5,17 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Pravo — RAG-ассистент</title>
   <style>
-    /* gruvbox light */
+    /* акценты gruvbox light на нейтральном (менее тёплом) фоне */
     :root {
-      --bg: #fbf1c7; --bg-soft: #f2e5bc; --bg1: #ebdbb2; --bg2: #d5c4a1;
+      --bg: #f4f3ee; --bg-soft: #ebe9e1; --bg1: #e3e0d6; --bg2: #d0ccbf; --card: #fbfaf7;
       --fg: #3c3836; --fg2: #504945; --gray: #7c6f64; --muted: #928374;
       --red: #9d0006; --green: #79740e; --yellow: #b57614; --blue: #076678; --aqua: #427b58; --orange: #af3a03;
       --mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
-      --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      --serif: "Iowan Old Style", Charter, "PT Serif", Georgia, "Times New Roman", serif;
     }
     * { box-sizing: border-box; }
     html, body { height: 100%; }
-    body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.6 var(--sans); }
+    body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 var(--serif); }
     button, input, textarea { font: inherit; color: inherit; }
     .page { max-width: 820px; margin: 0 auto; min-height: 100%; display: flex; flex-direction: column; padding: 0 16px; }
     header { display: flex; align-items: baseline; gap: 14px; padding: 22px 0 14px; border-bottom: 1px solid var(--bg2); font-family: var(--mono); }
@@ -34,11 +34,13 @@
     .empty { color: var(--muted); padding: 48px 0; text-align: center; }
     .empty p { margin: 4px 0; }
     .examples { margin-top: 14px; display: flex; flex-direction: column; gap: 6px; align-items: center; }
-    .msg { margin: 0 0 22px; }
-    .role { font-family: var(--mono); font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+    .msg { margin: 0 0 20px; }
+    .role { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-bottom: 4px; letter-spacing: .04em; }
+    .msg.user { display: flex; flex-direction: column; align-items: flex-end; margin-left: 15%; }
     .msg.user .role { color: var(--aqua); }
+    .msg.user .text { white-space: pre-wrap; background: var(--bg1); border-radius: 10px 10px 2px 10px; padding: 8px 14px; }
+    .msg.assistant { background: var(--card); border: 1px solid var(--bg1); border-left: 3px solid var(--orange); border-radius: 2px 8px 8px 2px; padding: 12px 16px 10px; margin-right: 4%; }
     .msg.assistant .role { color: var(--orange); }
-    .msg.user .text { white-space: pre-wrap; color: var(--fg2); }
     .text p { margin: 0 0 8px; }
     .text ul { margin: 0 0 8px; padding-left: 20px; }
     .note { font-family: var(--mono); font-size: 12px; color: var(--yellow); margin-top: 4px; }
@@ -50,15 +52,22 @@
     .source-head .where { color: var(--gray); font-family: var(--mono); font-size: 12px; }
     .quote { margin: 2px 0 0; padding: 2px 0 2px 10px; border-left: 2px solid var(--bg2); color: var(--fg2); }
     .quote.excerpt { color: var(--muted); }
+    details.frag { margin: 2px 0 0 12px; }
+    details.frag summary { cursor: pointer; color: var(--blue); font-family: var(--mono); font-size: 11px; list-style: none; }
+    details.frag summary::before { content: "▸ "; }
+    details.frag[open] summary::before { content: "▾ "; }
+    .fragment { white-space: pre-wrap; margin-top: 6px; padding: 8px 10px; background: var(--bg-soft); border-radius: 4px; color: var(--fg2); font-size: 14px; max-height: 360px; overflow: auto; }
+    .fragment mark { background: #fabd2f66; color: inherit; }
     .thinking { color: var(--muted); font-family: var(--mono); font-size: 13px; }
     .thinking::after { content: "▍"; animation: blink 1s steps(1) infinite; }
     @keyframes blink { 50% { opacity: 0; } }
-    form { position: sticky; bottom: 0; background: var(--bg); padding: 10px 0 18px; border-top: 1px solid var(--bg2); display: flex; gap: 10px; align-items: flex-end; }
+    .composer { position: sticky; bottom: 0; background: var(--bg); padding: 10px 0 8px; border-top: 1px solid var(--bg2); }
+    form { display: flex; gap: 10px; align-items: flex-end; }
     textarea { flex: 1; resize: none; min-height: 44px; max-height: 200px; padding: 10px 12px; border: 1px solid var(--bg2); border-radius: 4px; background: var(--bg-soft); outline: none; line-height: 1.45; }
     textarea:focus { border-color: var(--gray); }
     .send { border: 1px solid var(--fg2); background: var(--fg2); color: var(--bg); border-radius: 4px; padding: 10px 16px; cursor: pointer; font-family: var(--mono); font-size: 13px; }
     .send:disabled { opacity: .5; cursor: wait; }
-    .hint { font-family: var(--mono); font-size: 11px; color: var(--muted); padding-bottom: 10px; margin-top: -12px; }
+    .hint { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-top: 4px; }
     #fileInput { display: none; }
   </style>
 </head>
@@ -78,11 +87,13 @@
       <button class="link" type="button" onclick="configureApiKey()" style="margin-left:14px">API key</button>
     </section>
     <main id="chat"></main>
-    <form id="composer" onsubmit="send(event)">
-      <textarea id="question" rows="1" maxlength="4000" placeholder="Вопрос по базе знаний…"></textarea>
-      <button class="send" id="sendButton" type="submit">отправить</button>
-    </form>
-    <div class="hint">Enter — отправить · Shift+Enter — новая строка</div>
+    <div class="composer">
+      <form id="composer" onsubmit="send(event)">
+        <textarea id="question" rows="1" maxlength="4000" placeholder="Вопрос по базе знаний…"></textarea>
+        <button class="send" id="sendButton" type="submit">отправить</button>
+      </form>
+      <div class="hint">Enter — отправить · Shift+Enter — новая строка</div>
+    </div>
   </div>
   <script>
     const EXAMPLES = [
@@ -121,17 +132,28 @@
       return response.status === 204 ? null : response.json();
     }
 
-    // Лёгкий Markdown: абзацы, списки «- », **жирный». Всё экранируется до разметки.
+    // Лёгкий Markdown: абзацы, списки «- » (подряд идущие строки — один список), **жирный».
+    // Всё экранируется до разметки.
     function renderText(text) {
       const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-      const blocks = String(text || '').trim().split(/\n\s*\n/);
-      return blocks.map((block) => {
-        const lines = block.split('\n').filter((l) => l.trim());
-        if (lines.length && lines.every((l) => /^\s*[-*•]\s+/.test(l))) {
-          return '<ul>' + lines.map((l) => `<li>${inline(l.replace(/^\s*[-*•]\s+/, ''))}</li>`).join('') + '</ul>';
-        }
-        return lines.map((l) => /^\s*[-*•]\s+/.test(l) ? `• ${inline(l.replace(/^\s*[-*•]\s+/, ''))}` : inline(l.replace(/^#+\s*/, ''))).map((l) => `<p>${l}</p>`).join('');
-      }).join('');
+      const bullet = /^\s*[-*•]\s+/;
+      let html = '', items = [];
+      const flush = () => { if (items.length) html += '<ul>' + items.map((i) => `<li>${inline(i)}</li>`).join('') + '</ul>'; items = []; };
+      for (const line of String(text || '').trim().split('\n')) {
+        if (!line.trim()) { flush(); continue; }
+        if (bullet.test(line)) { items.push(line.replace(bullet, '')); continue; }
+        flush();
+        html += `<p>${inline(line.replace(/^#+\s*/, ''))}</p>`;
+      }
+      flush();
+      return html;
+    }
+
+    // текст фрагмента с подсвеченной цитатой (если она есть в нём буквально)
+    function highlight(text, quote) {
+      const at = quote ? text.indexOf(quote) : -1;
+      if (at < 0) return esc(text);
+      return esc(text.slice(0, at)) + `<mark>${esc(quote)}</mark>` + esc(text.slice(at + quote.length));
     }
 
     function renderSources(citations) {
@@ -141,7 +163,9 @@
         const quote = c.quote_verified
           ? `<div class="quote">«${esc(c.exact_quote)}»</div>`
           : `<div class="quote excerpt" title="Модель не дала дословной цитаты — показано начало фрагмента">${esc(c.exact_quote)}</div>`;
-        return `<div class="source"><div class="source-head">[${i + 1}] ${esc(prettyTitle(c.title))}${where ? ` <span class="where">${esc(where)}</span>` : ''}</div>${quote}</div>`;
+        const fragment = c.fragment && c.fragment.trim() !== c.exact_quote.trim()
+          ? `<details class="frag"><summary>фрагмент целиком</summary><div class="fragment">${highlight(c.fragment, c.quote_verified ? c.exact_quote : '')}</div></details>` : '';
+        return `<div class="source"><div class="source-head">[${i + 1}] ${esc(prettyTitle(c.title))}${where ? ` <span class="where">${esc(where)}</span>` : ''}</div>${quote}${fragment}</div>`;
       }).join('');
       return `<div class="sources"><div class="sources-title">источники</div>${items}</div>`;
     }

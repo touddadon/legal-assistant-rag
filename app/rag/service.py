@@ -132,5 +132,5 @@ class RAGService:
             if (hit.chunk.id, text) in seen:
                 continue
             seen.add((hit.chunk.id, text))
-            citations.append(Citation(document_id=hit.document.id, version=hit.document.version, chunk_id=hit.chunk.id, title=hit.document.title, page=hit.chunk.page, article=hit.chunk.article, paragraph=hit.chunk.paragraph, exact_quote=text, quote_verified=verified, source_reference=f"{hit.document.filename}#{hit.chunk.ordinal}"))
+            citations.append(Citation(document_id=hit.document.id, version=hit.document.version, chunk_id=hit.chunk.id, title=hit.document.title, page=hit.chunk.page, article=hit.chunk.article, paragraph=hit.chunk.paragraph, exact_quote=text, quote_verified=verified, fragment=hit.chunk.text, source_reference=f"{hit.document.filename}#{hit.chunk.ordinal}"))
         return citations
