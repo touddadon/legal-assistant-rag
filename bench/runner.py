@@ -31,6 +31,7 @@ from legal_rag.llm import LLMClient
 
 from .cases import Case, load_cases
 from .judge import CaseResult, judge_case, summarize
+from .traps import check, load_traps, report
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS_DIR = ROOT / "bench" / "runs"
@@ -232,6 +233,35 @@ def cmd_run(args: argparse.Namespace) -> None:
     print_summary(args.label, write_report(out, meta, results), out)
 
 
+def cmd_traps(args: argparse.Namespace) -> None:
+    traps = load_traps()
+    if args.only:
+        wanted = set(args.only.split(","))
+        traps = [t for t in traps if t.id in wanted]
+    if not traps:
+        raise SystemExit("Нет ловушек для прогона")
+    demo_dir = args.demo_dir or (Path(os.environ["BENCH_DEMO_DIR"]) if os.environ.get("BENCH_DEMO_DIR") else None)
+    kb = find_kb(args.kb, demo_dir.expanduser() if demo_dir else None)
+    out = new_run_dir(args.label, args.force)
+    print(f"{len(traps)} ловушек, модель {Settings().model} -> {out}", flush=True)
+    generation_sec = generate(traps, kb, out)  # type: ignore[arg-type]  # нужны только id и question
+    answers = read_answers(out / "answers.csv")
+    results = [check(t, answers.get(t.id, "")) for t in traps]
+    meta = {
+        "label": args.label, "created": datetime.now().isoformat(timespec="seconds"), "git": git_state(),
+        "generation_sec": generation_sec, "kb": str(kb),
+        "knobs": {k: v for k, v in os.environ.items() if k.startswith(KNOBS_PREFIXES)},
+        "case_ids": [t.id for t in traps], "passed": sum(r.ok for r in results), "total": len(results),
+    }
+    (out / "summary.json").write_text(json.dumps({"meta": meta}, ensure_ascii=False, indent=2), encoding="utf-8")
+    text = report(results)
+    (out / "report.md").write_text(text, encoding="utf-8")
+    for r in results:
+        if not r.ok:
+            print(f"  FAIL {r.trap.id}: не нашлось {r.missing}, запрещённое {r.forbidden}")
+    print(f"{args.label}: ловушки {meta['passed']}/{meta['total']}\nОтчёт: {out / 'report.md'}")
+
+
 def cmd_judge(args: argparse.Namespace) -> None:
     source = args.run_dir
     meta = json.loads((source / "summary.json").read_text(encoding="utf-8"))["meta"]
@@ -300,6 +330,14 @@ def main(argv: list[str] | None = None) -> None:
     judge.add_argument("run_dir", type=Path)
     common(judge)
     judge.set_defaults(func=cmd_judge)
+
+    traps = sub.add_parser("traps", help="ловушки из bench/traps.yaml: ответы через solution.py, проверка регулярками без судьи")
+    traps.add_argument("--label", required=True, help="имя прогона: каталог bench/runs/<label>")
+    traps.add_argument("--demo-dir", type=Path, help="каталог с базой знаний (или BENCH_DEMO_DIR)")
+    traps.add_argument("--kb", type=Path, help="архив базы знаний (или BENCH_KB); по умолчанию из --demo-dir")
+    traps.add_argument("--only", help="только эти id через запятую")
+    traps.add_argument("--force", action="store_true", help="перезаписать существующий прогон")
+    traps.set_defaults(func=cmd_traps)
 
     compare = sub.add_parser("compare", help="сравнить два прогона по общим вопросам")
     compare.add_argument("run_a", type=Path)
